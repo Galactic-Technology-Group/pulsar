@@ -9,6 +9,9 @@ public enum DeviceKind { Host = 0, Gateway = 1 }
 /// <summary>Evaluated state of a check as tracked by the worker's alert state machine.</summary>
 public enum CheckState { Unknown = 0, Up = 1, Degraded = 2, Down = 3 }
 
+/// <summary>A stretch of a status strip. OverLimit: answering, but an SNMP reading is past its limit. NoData: not monitored, or the site's agent is offline.</summary>
+public enum TimelineState { Up = 0, OverLimit = 1, Down = 2, NoData = 3 }
+
 public enum AgentStatus { PendingEnrollment = 0, Online = 1, Offline = 2, Revoked = 3 }
 
 /// <summary>Threshold: an SNMP reading crossed a limit set on its check (on battery, temperature high).</summary>

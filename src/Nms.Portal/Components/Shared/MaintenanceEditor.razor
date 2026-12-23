@@ -27,7 +27,7 @@
         <label>from <input type="datetime-local" @bind="f.Start" /></label>
         <label>to <input type="datetime-local" @bind="f.End" /></label>
         <input placeholder="reason" @bind="f.Reason" />
-        <button class="primary" @onclick="Create" disabled="@(f.End <= f.Start)">Add window</button>
+        <button @onclick="Create" disabled="@(f.End <= f.Start)">Add window</button>
     </div>
     @if (error is not null) { <p class="error">@error</p> }
 </section>

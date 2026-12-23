@@ -1,65 +1,43 @@
 @page "/incidents"
-@inject NmsApiClient Api
-@inject LiveUpdates Live
-@implements IDisposable
+@page "/alerts"
+@inherits LivePage
 
-<PageTitle>Incidents</PageTitle>
-<h1>Incidents
-    <span class="range">
-        <button class="small @(open ? "active" : "")" @onclick="() => SetOpen(true)">Open</button>
-        <button class="small @(!open ? "active" : "")" @onclick="() => SetOpen(false)">All</button>
-    </span>
-</h1>
+<PageTitle>Alerts - Pulsar</PageTitle>
+<header class="page-head">
+    <h1>Alerts</h1>
+    <div class="actions-row">
+        <label class="actions-row muted">Site
+            <select @bind="siteFilter" @bind:after="ReloadAsync"><option value="">All sites</option>@foreach (var s in sites) { <option value="@s.Id">@s.Name</option> }</select>
+        </label>
+        <div class="range" role="group" aria-label="Filter alerts">
+            <button class="@(open ? "active" : "")" aria-pressed="@(open ? "true" : "false")" @onclick="() => SetOpen(true)">Open</button>
+            <button class="@(open ? "" : "active")" aria-pressed="@(open ? "false" : "true")" @onclick="() => SetOpen(false)">All</button>
+        </div>
+    </div>
+</header>
+<StaleNotice Since="StaleSince" />
 
-@if (incidents is null) { <p class="muted">Loading…</p> }
-else if (incidents.Count == 0) { <div class="card"><p>No @(open ? "open " : "")incidents.</p></div> }
+@if (incidents is null) { <p class="muted">Loading alerts</p> }
+else if (incidents.Count == 0) { <div class="card"><h3>@(open ? "No open alerts" : "No alerts yet")</h3><p>@(open ? "Everything Pulsar is checking is answering and within its limits." : "Problems appear here as they happen and stay listed after they end.")</p></div> }
 else
 {
-    <table class="grid">
-        <thead><tr><th>Opened</th><th>Site</th><th>Kind</th><th>Summary</th><th>Duration</th><th>Ack</th><th></th></tr></thead>
-        <tbody>
-        @foreach (var i in incidents)
-        {
-            <tr class="@(i.ClosedUtc is null ? "down-row" : "")">
-                <td>@i.OpenedUtc.ToLocalTime().ToString("g")</td>
-                <td>@(siteNames.GetValueOrDefault(i.SiteId, "?"))</td>
-                <td>@(i.Kind switch { IncidentKind.AgentOffline => "Agent offline", IncidentKind.GatewayDown => "Gateway unreachable", IncidentKind.Threshold => "Threshold", _ => "Check down" })</td>
-                <td>@i.Summary</td>
-                <td>@Duration(i)</td>
-                <td>@(i.AckBy is null ? "" : $"{i.AckBy} @ {i.AckUtc?.ToLocalTime():t}")</td>
-                <td>
-                    @if (i.ClosedUtc is null && i.AckBy is null)
-                    {
-                        <AuthorizeView Roles="Nms.Admin,Nms.Operator"><button class="small" @onclick="() => Ack(i.Id)">Acknowledge</button></AuthorizeView>
-                    }
-                </td>
-            </tr>
-        }
-        </tbody>
-    </table>
+    <ProblemList Items="incidents" OnAcknowledged="ReloadAsync" />
+    @if (incidents.Count == Limit) { <p class="muted small" style="margin-top:12px">Showing the newest @Limit.</p> }
 }
 
 @code {
-    private List<Incident>? incidents;
-    private Dictionary<Guid, string> siteNames = new();
+    private const int Limit = 200;
+    private List<IncidentView>? incidents;
+    private List<Site> sites = new();
+    private string siteFilter = "";
     private bool open = true;
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task LoadAsync()
     {
-        siteNames = (await Api.GetSitesAsync()).ToDictionary(s => s.Id, s => s.Name);
-        await Load();
-        await Live.EnsureConnectedAsync();
-        Live.Changed += OnChanged;
+        var (o, f) = (open, siteFilter);
+        var list = await Api.GetIncidentDetailsAsync(o, Guid.TryParse(f, out var id) ? id : null, Limit);
+        if (sites.Count == 0) sites = await Api.GetSitesAsync();
+        if ((o, f) == (open, siteFilter)) incidents = list;     // otherwise a reload for the new filter follows
     }
-    private async Task Load() => incidents = await Api.GetIncidentsAsync(open);
-    private async Task SetOpen(bool o) { open = o; await Load(); }
-    private async Task OnChanged() { await Load(); await InvokeAsync(StateHasChanged); }
-    private async Task Ack(Guid id) { await Api.AckIncidentAsync(id); await Load(); }
-    public void Dispose() => Live.Changed -= OnChanged;
-
-    private static string Duration(Incident i)
-    {
-        var d = (i.ClosedUtc ?? DateTimeOffset.UtcNow) - i.OpenedUtc;
-        return d.TotalHours >= 1 ? $"{(int)d.TotalHours}h {d.Minutes}m" : $"{(int)d.TotalMinutes}m {d.Seconds}s";
-    }
+    private Task SetOpen(bool o) { open = o; return ReloadAsync(); }
 }

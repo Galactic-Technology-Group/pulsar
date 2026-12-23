@@ -1,0 +1,9 @@
+@* 24-hour bar. Widths follow time; the CSS gives problems a minimum width so a one-minute outage is still visible. *@
+@{ var text = StatusModel.Describe(Spans); }
+<div class="strip" role="img" aria-label="@text" title="@text">
+    @foreach (var s in Spans)
+    {
+        <span class="@StatusModel.Css(s.State)" style="flex-grow:@Math.Max(1, (int)(s.To - s.From).TotalSeconds)"></span>
+    }
+</div>
+@code { [Parameter, EditorRequired] public IReadOnlyList<TimelineSpan> Spans { get; set; } = []; }

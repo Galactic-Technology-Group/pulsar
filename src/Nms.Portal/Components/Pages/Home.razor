@@ -1,71 +1,187 @@
-﻿@page "/"
-@inject NmsApiClient Api
-@inject LiveUpdates Live
-@implements IDisposable
+@page "/"
+@page "/sites"
+@inherits LivePage
+@inject NavigationManager Nav
 
-<PageTitle>NMS Dashboard</PageTitle>
-<h1>Dashboard</h1>
+<PageTitle>Sites - Pulsar</PageTitle>
+<header class="page-head">
+    <div><h1>All sites</h1>@if (sites is not null) { <p>@Summary</p> }</div>
+    <div class="actions-row">
+        @if (sites is { Count: > 5 }) { <input type="search" placeholder="Search sites" aria-label="Search sites" @bind="search" @bind:event="oninput" /> }
+        <AuthorizeView Roles="Nms.Admin,Nms.Operator"><button class="@(sites is { Count: 0 } ? "primary" : "")" aria-expanded="@(adding ? "true" : "false")" @onclick="() => { adding = !adding; error = null; }">Add site</button></AuthorizeView>
+    </div>
+</header>
+<StaleNotice Since="StaleSince" />
 
-@if (sites is null)
+@if (adding)
 {
-    <p class="muted">Loading…</p>
+    <section class="card">
+        <h3>Add site</h3>
+        <form @onsubmit="Create">
+            <div class="form-row">
+                <label>Name <input @bind="input.Name" required /></label>
+                <label>Address (optional) <input @bind="input.Address" placeholder="street, city" /></label>
+                <label>Time zone <input @bind="input.TimeZone" /></label>
+                <label>VLAN mode
+                    <select @bind="input.VlanMode">
+                        <option value="@VlanMode.Routed">Routed (single IP, via gateway)</option>
+                        <option value="@VlanMode.Trunked">Trunked (802.1Q sub-interfaces)</option>
+                    </select>
+                </label>
+            </div>
+            <div class="form-row"><button type="submit" class="primary" disabled="@busy">Create site</button><button type="button" @onclick="() => adding = false">Cancel</button></div>
+        </form>
+        @if (error is not null) { <p class="error" role="alert">@error</p> }
+    </section>
 }
-else if (sites.Count == 0)
-{
-    <div class="card"><p>No sites yet. <a href="sites">Create your first site</a> and enrol an agent.</p></div>
-}
+
+@if (sites is null) { <p class="muted">Loading sites</p> }
 else
 {
-    <div class="kpis">
-        <div class="kpi"><div class="n">@sites.Sum(s => s.Devices)</div><div class="l">Devices</div></div>
-        <div class="kpi down"><div class="n">@sites.Sum(s => s.Down)</div><div class="l">Checks down</div></div>
-        <div class="kpi degraded"><div class="n">@sites.Sum(s => s.Degraded)</div><div class="l">Degraded</div></div>
-        <div class="kpi"><div class="n">@sites.Sum(s => s.AgentsOnline) / @sites.Sum(s => s.AgentsTotal)</div><div class="l">Agents online</div></div>
-        <div class="kpi"><div class="n">@sites.Sum(s => s.OpenIncidents)</div><div class="l">Open incidents</div></div>
-    </div>
-
-    <div class="tiles">
-        @foreach (var s in sites)
-        {
-            var worst = s.AgentsTotal > 0 && s.AgentsOnline == 0 ? "offline" : s.Down > 0 || s.Gateway == CheckState.Down ? "down" : s.Degraded > 0 || s.Gateway == CheckState.Degraded ? "degraded" : "up";
-            <a class="tile @worst" href="sites/@s.Id">
-                <div class="title">@s.Name</div>
-                <div class="row"><span>@s.Devices devices</span><span>@s.AgentsOnline/@s.AgentsTotal agents</span></div>
-                @if (s.Gateway is not null)
+    @if (problems.Count > 0 || claims.Count > 0 || approved is not null)
+    {
+        <section class="block" aria-labelledby="attention">
+            <h2 id="attention">Needs attention</h2>
+            <ProblemList Items="Shown" OnAcknowledged="ReloadAsync">
+                @foreach (var c in claims)
                 {
-                    <div class="row counts"><span>Gateway (TCP from Azure)</span><span class="@GatewayCss(s)">@GatewayText(s)</span></div>
+                    <li @key="c.Id">
+                        <div class="what">
+                            <StatusMark State="TimelineState.NoData" />
+                            <div><b>New agent waiting for approval</b><span class="detail">@c.Hostname shows the code <span class="code">@c.Code</span></span></div>
+                        </div>
+                        <div class="do">
+                            <AuthorizeView Roles="Nms.Admin,Nms.Operator">
+                                <select aria-label="Site for @c.Hostname" value="@claimSites.GetValueOrDefault(c.Id)" @onchange="e => claimSites[c.Id] = Guid.TryParse(e.Value?.ToString(), out var s) ? s : null">
+                                    <option value="">Choose a site</option>
+                                    @foreach (var s in sites) { <option value="@s.Id">@s.Name</option> }
+                                </select>
+                                <button class="small" @onclick="() => Approve(c)" disabled="@(busy || claimSites.GetValueOrDefault(c.Id) is null)">Approve</button>
+                            </AuthorizeView>
+                            <a class="button" href="agents/pending">Details</a>
+                        </div>
+                        @if (claimErrors.TryGetValue(c.Id, out var err)) { <p class="error small" role="alert">@err</p> }
+                    </li>
                 }
-                <div class="row counts">
-                    <span class="up">@s.Up up</span>
-                    <span class="down">@s.Down down</span>
-                    <span class="degraded">@s.Degraded degraded</span>
-                    @if (s.Unknown > 0) { <span class="unknown">@s.Unknown unknown</span> }
+                @if (approved is not null)
+                {
+                    <li role="status"><div class="what"><StatusMark State="TimelineState.Up" /><div><b>@approved.Name approved</b><span class="detail">It comes online at <a href="sites/@approved.SiteId">@(sites.FirstOrDefault(s => s.Id == approved.SiteId)?.Name)</a> within a few seconds.</span></div></div>
+                        <div class="do"><button class="small" @onclick="() => approved = null">Dismiss</button></div></li>
+                }
+            </ProblemList>
+            @if (problems.Count > MaxProblems) { <p><a href="incidents">Show all @problems.Count open problems</a></p> }
+        </section>
+    }
+
+    @if (sites.Count == 0)
+    {
+        <div class="card"><h3>Add your first site</h3><p>A site is one location with a Pulsar agent on its network. After you add it, start an agent there and approve its code on this page.</p></div>
+    }
+    else
+    {
+        <section class="block" aria-labelledby="sites">
+            <div class="toolbar">
+                <h2 id="sites">Sites</h2>
+                <div class="range" role="group" aria-label="Filter sites">
+                    <button class="@(onlyProblems ? "" : "active")" aria-pressed="@(onlyProblems ? "false" : "true")" @onclick="() => onlyProblems = false">All @sites.Count</button>
+                    <button class="@(onlyProblems ? "active" : "")" aria-pressed="@(onlyProblems ? "true" : "false")" @onclick="() => onlyProblems = true">With problems @status.Count(s => s.Value.IsProblem)</button>
                 </div>
-                @if (s.OpenIncidents > 0) { <div class="row"><b>@s.OpenIncidents open incident(s)</b></div> }
-            </a>
-        }
-    </div>
+            </div>
+            <div class="card flush">
+                <table class="grid stack">
+                    <thead><tr><th scope="col" style="width:24%">Site</th><th scope="col" style="width:20%">Status</th><th scope="col" style="width:26%">Last 24 hours</th><th scope="col">Gateway</th><th scope="col">Devices</th><th scope="col">Agent</th></tr></thead>
+                    <tbody>
+                    @foreach (var s in Rows)
+                    {
+                        <tr @key="s.Id" class="clickable" @onclick="@(() => Nav.NavigateTo($"sites/{s.Id}"))">
+                            <th scope="row"><a href="sites/@s.Id" @onclick:stopPropagation><b>@s.Name</b></a></th>
+                            <td><StatusLabel Value="status[s.Id]" /></td>
+                            <td data-l="24 hours"><StatusStrip Spans="@(strips.GetValueOrDefault(s.Id) ?? [])" /></td>
+                            <td data-l="Gateway" class="num">@Gateway(s)</td>
+                            <td data-l="Devices" class="num">@s.Devices</td>
+                            <td data-l="Agent">@(s.AgentsTotal == 0 ? "None" : s.AgentsTotal == 1 ? (s.AgentsOnline == 1 ? "Online" : "Offline") : $"{s.AgentsOnline} of {s.AgentsTotal} online")</td>
+                        </tr>
+                    }
+                    @if (!Rows.Any()) { <tr><td colspan="6" class="muted">@(search.Length > 0 ? $"No site matches \"{search}\"." : "No site has a problem.")</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
 }
 
 @code {
+    private const int MaxProblems = 8;
     private List<SiteSummary>? sites;
+    private List<IncidentView> problems = new();
+    private List<PendingClaimDto> claims = new();
+    private Dictionary<Guid, IReadOnlyList<TimelineSpan>> strips = new();
+    private Dictionary<Guid, Status> status = new();
+    private readonly Dictionary<Guid, Guid?> claimSites = new();
+    private readonly Dictionary<Guid, string> claimErrors = new();
+    private Agent? approved;
+    private string search = "";
+    private bool onlyProblems, adding, busy;
+    private SiteForm input = new();
+    private string? error;
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task LoadAsync()
     {
-        await Load();
-        await Live.EnsureConnectedAsync();
-        Live.Changed += OnChanged;
+        var (dash, inc, cl, tl) = (Api.GetDashboardAsync(), Api.GetIncidentDetailsAsync(), Api.GetPendingClaimsAsync(), Api.GetSiteTimelinesAsync());
+        await Task.WhenAll(dash, inc, cl, tl);
+        // New problems first, acknowledged ones after them.
+        problems = inc.Result.OrderBy(i => i.AckBy is null ? 0 : 1).ThenBy(i => StatusModel.Severity(StatusModel.StateOf(i))).ThenByDescending(i => i.OpenedUtc).ToList();
+        claims = cl.Result;
+        strips = tl.Result.ToDictionary(t => t.Id, t => t.Spans);
+        var open = problems.ToLookup(i => i.SiteId);
+        status = dash.Result.ToDictionary(s => s.Id, s => StatusModel.OfSite(s, open[s.Id]));
+        sites = dash.Result;
+        foreach (var c in claims.Where(c => !claimSites.ContainsKey(c.Id))) claimSites[c.Id] = sites.Count == 1 ? sites[0].Id : null;
     }
 
-    private async Task Load() => sites = await Api.GetDashboardAsync();
-    private static string GatewayCss(SiteSummary s) => s.Gateway switch { CheckState.Up => "up", CheckState.Down => "down", CheckState.Degraded => "degraded", _ => "unknown" };
-    private static string GatewayText(SiteSummary s) => string.IsNullOrEmpty(s.GatewayAddress) ? "address not set" : s.Gateway switch
+    private IReadOnlyList<IncidentView> Shown => problems.Take(MaxProblems).ToList();
+    private IEnumerable<SiteSummary> Rows => sites!.Where(s => (!onlyProblems || status[s.Id].IsProblem) && s.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
+        .OrderBy(s => StatusModel.Severity(status[s.Id].State)).ThenBy(s => s.Name);
+
+    private string Summary
     {
-        CheckState.Up => s.GatewayLatencyMs is null ? "reachable" : $"reachable · {s.GatewayLatencyMs} ms",
-        CheckState.Down => "UNREACHABLE",
-        CheckState.Degraded => "degraded",
-        _ => "no data yet",
+        get
+        {
+            if (sites!.Count == 0) return "No sites yet";
+            var bad = status.Count(s => s.Value.IsProblem);
+            var devices = StatusModel.Count(sites.Sum(s => s.Devices), "device");
+            return bad == 0 ? $"No problems at {StatusModel.Count(sites.Count, "site")}, {devices}" : $"{bad} of {StatusModel.Count(sites.Count, "site")} {(bad == 1 ? "has" : "have")} a problem, {devices}";
+        }
+    }
+
+    private static string Gateway(SiteSummary s) => string.IsNullOrEmpty(s.GatewayAddress) ? "Not set" : s.Gateway switch
+    {
+        CheckState.Up => s.GatewayLatencyMs is { } ms ? $"{ms} ms" : "Reachable",
+        CheckState.Down => "No answer",
+        CheckState.Degraded => "Missing answers",
+        _ => "Waiting for results",
     };
-    private async Task OnChanged() { await Load(); await InvokeAsync(StateHasChanged); }
-    public void Dispose() => Live.Changed -= OnChanged;
+
+    private async Task Create()
+    {
+        error = null; busy = true;
+        try
+        {
+            var s = await Api.CreateSiteAsync(new SiteInput(input.Name.Trim(), string.IsNullOrWhiteSpace(input.TimeZone) ? "UTC" : input.TimeZone.Trim(), input.VlanMode, input.Address));
+            Nav.NavigateTo($"sites/{s.Id}");
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task Approve(PendingClaimDto c)
+    {
+        if (claimSites.GetValueOrDefault(c.Id) is not { } site) return;
+        busy = true; claimErrors.Remove(c.Id);
+        try { approved = await Api.ApproveClaimAsync(c.Id, new ClaimApproveInput(site, c.RequestedName ?? c.Hostname)); await ReloadAsync(); }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { claimErrors[c.Id] = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private sealed class SiteForm { public string Name { get; set; } = ""; public string TimeZone { get; set; } = "UTC"; public VlanMode VlanMode { get; set; } public string? Address { get; set; } }
 }

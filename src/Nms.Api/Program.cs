@@ -86,6 +86,7 @@ app.UseAuthorization();
 app.MapHealthChecks("/healthz").AllowAnonymous();
 app.MapAgentEndpoints();
 app.MapManagementEndpoints();
+app.MapStatusEndpoints();
 app.MapHub<AgentHub>(HubRoutes.Agent);
 app.MapHub<PortalHub>(HubRoutes.Portal);
 

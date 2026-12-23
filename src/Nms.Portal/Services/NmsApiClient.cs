@@ -23,6 +23,8 @@ public sealed class NmsApiClient(HttpClient http, IServiceProvider services)
 
     // Dashboard / sites
     public Task<List<SiteSummary>> GetDashboardAsync() => Get<List<SiteSummary>>("api/dashboard/sites");
+    public Task<List<StatusTimelineView>> GetSiteTimelinesAsync() => Get<List<StatusTimelineView>>("api/dashboard/timeline");
+    public Task<List<StatusTimelineView>> GetDeviceTimelinesAsync(Guid siteId) => Get<List<StatusTimelineView>>($"api/sites/{siteId}/timeline");
     public Task<List<Site>> GetSitesAsync() => Get<List<Site>>("api/sites");
     public Task<Site?> GetSiteAsync(Guid id) => GetOrNull<Site>($"api/sites/{id}");
     public Task<Site> CreateSiteAsync(SiteInput input) => Post<Site>("api/sites", input);
@@ -41,7 +43,7 @@ public sealed class NmsApiClient(HttpClient http, IServiceProvider services)
     public Task<Guid> StartDiscoveryAsync(Guid agentId, string cidr, int? vlanId) => Challengeable(async () =>
     {
         var resp = await http.PostAsJsonAsync($"api/agents/{agentId}/discover", new DiscoveryRequest(Guid.Empty, cidr, vlanId), Json);
-        resp.EnsureSuccessStatusCode();
+        await Ensure(resp);
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>(Json);
         return body.GetProperty("requestId").GetGuid();
     });
@@ -84,6 +86,8 @@ public sealed class NmsApiClient(HttpClient http, IServiceProvider services)
     // Incidents
     public Task<List<Incident>> GetIncidentsAsync(bool open = true, Guid? siteId = null, int limit = 200) =>
         Get<List<Incident>>($"api/incidents?open={open}&limit={limit}{(siteId is null ? "" : $"&siteId={siteId}")}");
+    public Task<List<IncidentView>> GetIncidentDetailsAsync(bool open = true, Guid? siteId = null, int limit = 200) =>
+        Get<List<IncidentView>>($"api/incidents/details?open={open}&limit={limit}{(siteId is null ? "" : $"&siteId={siteId}")}");
     public Task<Incident> AckIncidentAsync(Guid id) => Post<Incident>($"api/incidents/{id}/ack", new { });
 
     // Settings
@@ -147,7 +151,19 @@ public sealed class NmsApiClient(HttpClient http, IServiceProvider services)
     }
 }
 
-public sealed class ApiException(int status, string body) : Exception($"API returned {status}: {body}")
+public sealed class ApiException(int status, string body) : Exception(Describe(status, body))
 {
     public int Status { get; } = status;
+
+    /// <summary>The API explains a refusal as {"error": "..."}; that sentence is written for people, the JSON around it is not.</summary>
+    private static string Describe(int status, string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var e) && e.GetString() is { Length: > 0 } text) return text;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
+        return $"API returned {status}: {body}";
+    }
 }

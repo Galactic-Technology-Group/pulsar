@@ -1,256 +1,353 @@
 @page "/sites/{SiteId:guid}"
-@inject NmsApiClient Api
-@inject LiveUpdates Live
-@implements IDisposable
+@inherits LivePage
+@inject IJSRuntime Js
 
-@if (site is null) { <p class="muted">Loading…</p> }
+@if (missing) { <PageTitle>Site not found - Pulsar</PageTitle><h1>Site not found</h1><p>It may have been deleted. <a href="">See all sites</a></p> }
+else if (site is null) { <p class="muted">Loading site</p> }
 else
 {
-    <PageTitle>@site.Name</PageTitle>
-    <h1>@site.Name <small class="muted">@site.VlanMode @(site.Address is null ? "" : " · " + site.Address)</small></h1>
-    <AuthorizeView Roles="Nms.Admin,Nms.Operator">
-        <p class="small"><a href="sites/@SiteId/settings">Site settings</a> <span class="muted">· location, gateway check, SNMP credentials, alert rules, maintenance</span></p>
-    </AuthorizeView>
+    <PageTitle>@site.Name - Pulsar</PageTitle>
+    <SiteHeader Site="site" Sites="sites">
+        <div><dt>Gateway</dt><dd>@if (gateway is null || string.IsNullOrEmpty(gateway.Address)) { <text>Address not set</text> } else { <a href="devices/@gateway.Id" title="@gateway.Address, probed from Azure, last @StatusModel.Ago(GatewayCheck?.LastResultUtc)">@GatewayText</a> }</dd></div>
+        <div><dt>Agent</dt><dd>@AgentText</dd></div>
+        <div><dt>Devices</dt><dd>@(hosts.Count == 0 ? "None" : $"{hosts.Count(d => !status[d.Id].IsProblem)} of {hosts.Count} up")</dd></div>
+        @if (!string.IsNullOrWhiteSpace(site.Address)) { <div><dt>Address</dt><dd>@site.Address</dd></div> }
+    </SiteHeader>
+    <StaleNotice Since="StaleSince" />
 
-    <section class="card">
-        <h3>Agents</h3>
-        <table class="grid">
-            <thead><tr><th>Name</th><th>Status</th><th>Host</th><th>Version</th><th>Last seen</th><th>Interfaces</th><th></th></tr></thead>
-            <tbody>
-            @foreach (var a in agents)
+    @if (hosts.Count > 0 && agents.Count > 0 && !AgentsOnline)
+    {
+        <p class="notice"><StatusMark State="TimelineState.NoData" /><span>The agent was last seen @StatusModel.Ago(agents.Max(a => a.LastSeenUtc)), so nothing here is being checked. @(GatewayCheck?.State switch { CheckState.Up => "The gateway still answers from Azure: look at the agent or its network.", CheckState.Down => "The gateway doesn't answer either: the site's internet line may be down.", _ => "" })</span></p>
+    }
+
+    <div class="split @(Selected is null ? "" : "open")">
+        <section aria-label="Devices" style="min-width:0">
+            <div class="toolbar">
+                <div class="range" role="group" aria-label="Filter devices">
+                    <button class="@(onlyProblems ? "" : "active")" aria-pressed="@(onlyProblems ? "false" : "true")" @onclick="() => onlyProblems = false">All @hosts.Count</button>
+                    <button class="@(onlyProblems ? "active" : "")" aria-pressed="@(onlyProblems ? "true" : "false")" @onclick="() => onlyProblems = true">With problems @hosts.Count(d => status[d.Id].IsProblem)</button>
+                </div>
+                <AuthorizeView Roles="Nms.Admin,Nms.Operator">
+                    <div>
+                        <button @onclick="ToggleScan" aria-expanded="@(scanning ? "true" : "false")" disabled="@(!AgentsOnline)" title="@(AgentsOnline ? null : "Needs an agent that is online")">Scan network</button>
+                        <button class="primary" @onclick="() => { adding = !adding; scanning = false; error = null; }" aria-expanded="@(adding ? "true" : "false")">Add device</button>
+                    </div>
+                </AuthorizeView>
+            </div>
+
+            @if (adding)
             {
-                <tr>
-                    <td>@a.Name</td>
-                    <td><StateBadge Agent="a.Status" /></td>
-                    <td>@a.Hostname</td>
-                    <td>@a.Version @if (a.RollbackFromVersion is not null) { <span class="error small" title="@a.RollbackReason">rolled back from @a.RollbackFromVersion</span> }</td>
-                    <td title="@a.LastSeenUtc">@Ago(a.LastSeenUtc)</td>
-                    <td class="small">@string.Join(", ", a.Interfaces.Select(i => $"{i.Name}{(i.VlanId is null ? "" : $" (VLAN {i.VlanId})")} {i.Address}/{i.PrefixLength}"))</td>
-                    <td class="actions">
-                        <AuthorizeView Roles="Nms.Admin,Nms.Operator">
-                            <button class="small" @onclick="() => Reissue(a.Id)">Re-issue token</button>
-                            <button class="small" @onclick="() => OpenDiscovery(a)" disabled="@(a.Status != AgentStatus.Online)">Discover</button>
-                        </AuthorizeView>
-                        <AuthorizeView Roles="Nms.Admin">
-                            <button class="danger small" @onclick="() => Revoke(a.Id)">Revoke</button>
-                        </AuthorizeView>
-                    </td>
-                </tr>
+                <section class="card">
+                    <h3>Add device</h3>
+                    <form @onsubmit="CreateDevice">
+                        <div class="form-row">
+                            <label>Name <input @bind="dev.Name" required /></label>
+                            <label>IP or hostname <input @bind="dev.Address" required /></label>
+                            <label>VLAN (optional) <input type="number" @bind="dev.VlanId" style="width:7em" /></label>
+                            <label>MAC (optional) <input @bind="dev.Mac" style="width:12em" /></label>
+                            <label>Tags (optional) <input @bind="dev.Tags" placeholder="separate with commas" /></label>
+                            <label><input type="checkbox" @bind="dev.IsCritical" /> Critical: send alerts for this device</label>
+                        </div>
+                        <div class="form-row"><button type="submit" class="primary" disabled="@busy">Add device</button><button type="button" @onclick="() => adding = false">Cancel</button></div>
+                    </form>
+                    <p class="small muted">Pulsar pings it every minute. Add port, web or SNMP checks afterwards under Edit checks.</p>
+                </section>
             }
-            </tbody>
-        </table>
+            @if (scanning)
+            {
+                <section class="card">
+                    <h3>Scan network</h3>
+                    <div class="form-row">
+                        @if (Online.Count > 1)
+                        {
+                            <label>Agent <select value="@scanAgent" @onchange="e => PickAgent(Guid.Parse(e.Value!.ToString()!))">@foreach (var a in Online) { <option value="@a.Id">@a.Name</option> }</select></label>
+                        }
+                        <label>Range <input @bind="scanCidr" placeholder="10.20.0.0/24" /></label>
+                        <label>VLAN (optional) <input type="number" @bind="scanVlan" style="width:7em" /></label>
+                        <button @onclick="Scan" disabled="@(scanRunning || string.IsNullOrWhiteSpace(scanCidr))">@(scanRunning ? "Scanning" : "Start scan")</button>
+                        <button @onclick="() => scanning = false">Close</button>
+                    </div>
+                    @if (scanRunning) { <p class="muted" role="status">Looking for devices. This can take a minute.</p> }
+                    @if (found is not null)
+                    {
+                        @if (found.Error is not null) { <p class="error" role="alert">@found.Error</p> }
+                        else if (found.Hosts.Count == 0) { <p>Nothing answered in this range.</p> }
+                        @if (found.Hosts.Count > 0)
+                        {
+                            <table class="grid">
+                                <thead><tr><th scope="col">Address</th><th scope="col">Name</th><th scope="col">MAC</th><th scope="col">Response</th><th scope="col"><span class="sr">Action</span></th></tr></thead>
+                                <tbody>
+                                @foreach (var h in found.Hosts)
+                                {
+                                    var byMac = h.MacAddress is null ? null : devices.FirstOrDefault(d => d.MacAddress == h.MacAddress);
+                                    var known = byMac is not null || devices.Any(d => d.Address == h.Address);
+                                    var moved = byMac is not null && byMac.Address != h.Address;
+                                    <tr>
+                                        <td><span class="mono">@h.Address</span> @if (moved) { <div class="small">@byMac!.Name, was @byMac.Address</div> }</td>
+                                        <td>@(h.Hostname ?? "Unknown") @if (h.HostnameSource is not null and not "dns") { <span class="small muted">(@h.HostnameSource)</span> }</td>
+                                        <td class="mono">@h.MacAddress</td><td class="num">@(h.LatencyMs is null ? "" : h.LatencyMs + " ms")</td>
+                                        <td class="actions">@if (moved) { <button class="small" @onclick="() => MoveDevice(byMac!, h.Address)">Update address</button> } else if (known) { <span class="muted">Monitored</span> } else { <button class="small" @onclick="() => AddDiscovered(h)">Monitor</button> }</td>
+                                    </tr>
+                                }
+                                </tbody>
+                            </table>
+                        }
+                    }
+                </section>
+            }
+            @if (error is not null) { <p class="error" role="alert">@error</p> }
+
+            @if (hosts.Count == 0)
+            {
+                <div class="card"><h3>No devices yet</h3><p>@(agents.Count == 0 ? "Start with an agent on this site's network, under Agents. Then scan the network to find devices, or add them by address." : "Scan the network to find devices, or add one by its address.")</p></div>
+            }
+            else
+            {
+                <div class="card flush">
+                    <table class="grid stack">
+                        <thead><tr><th scope="col" style="width:27%">Device</th><th scope="col" style="width:22%">Status</th><th scope="col" style="width:14%">Reading</th><th scope="col">Last 24 hours</th><th scope="col" style="width:9%">VLAN</th></tr></thead>
+                        <tbody>
+                        @foreach (var d in Rows)
+                        {
+                            <tr @key="d.Id" class="clickable @(d.Id == selected ? "selected" : "")" @onclick="() => Pick(d.Id)">
+                                <th scope="row"><button class="pick" @ref="rowButtons[d.Id]" aria-pressed="@(d.Id == selected ? "true" : "false")" @onclick="() => Pick(d.Id)" @onclick:stopPropagation>
+                                    <b>@d.Name</b><span class="mono">@d.Address</span>@if (!d.IsCritical) { <span class="small muted"> · not critical</span> }</button></th>
+                                <td><StatusLabel Value="status[d.Id]" /></td>
+                                <td data-l="Reading" class="num nowrap">@StatusModel.Reading(d, status[d.Id])</td>
+                                <td data-l="24 hours"><StatusStrip Spans="@(strips.GetValueOrDefault(d.Id) ?? [])" /></td>
+                                <td data-l="VLAN" class="num">@(d.VlanId?.ToString() ?? "–")</td>
+                            </tr>
+                        }
+                        @if (!Rows.Any()) { <tr><td colspan="5" class="muted">No device has a problem.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+        @if (Selected is { } sel)
+        {
+            <DevicePanel @ref="panel" Device="sel" Status="status[sel.Id]" Headline="@StatusModel.Headline(sel, status[sel.Id], incidents, DateTimeOffset.UtcNow)" AgentsOnline="AgentsOnline" Version="version" OnClose="Close" OnRan="ReloadAsync" />
+        }
+    </div>
+
+    <details class="card" open="@(agents.Count == 0 || token is not null)">
+        <summary>Agents</summary>
+        @if (agents.Count > 0)
+        {
+            <table class="grid">
+                <thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Host</th><th scope="col">Version</th><th scope="col">Last seen</th><th scope="col">Interfaces</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+                <tbody>
+                @foreach (var a in agents)
+                {
+                    <tr>
+                        <td>@a.Name</td>
+                        <td><StateBadge Agent="a.Status" /></td>
+                        <td>@a.Hostname</td>
+                        <td>@a.Version @if (a.RollbackFromVersion is not null) { <div class="error small" title="@a.RollbackReason">Rolled back from @a.RollbackFromVersion</div> }</td>
+                        <td class="nowrap">@StatusModel.Ago(a.LastSeenUtc)</td>
+                        <td class="small">@foreach (var i in a.Interfaces) { <div>@i.Name@(i.VlanId is null ? "" : $" (VLAN {i.VlanId})") <span class="mono">@i.Address/@i.PrefixLength</span></div> }</td>
+                        <td class="actions">
+                            <AuthorizeView Roles="Nms.Admin,Nms.Operator"><button class="small" @onclick="() => AgentAction(async () => token = await Api.ReissueTokenAsync(a.Id))">Re-issue token</button></AuthorizeView>
+                            <AuthorizeView Roles="Nms.Admin"><button class="danger small" @onclick="() => AgentAction(() => Api.RevokeAgentAsync(a.Id))">Revoke</button></AuthorizeView>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
         <AuthorizeView Roles="Nms.Admin,Nms.Operator">
-            <p class="small muted">New appliances show an enrollment code on their console; approve it under <a href="agents/pending">Pending agents</a>. The token below is for scripted installs only.</p>
+            <p class="small muted">A new appliance shows a code on its console. <a href="agents/pending">Approve it</a> to add it here. Create a token only for scripted installs.</p>
             <div class="form-row">
-                <input placeholder="New agent name" @bind="newAgentName" />
-                <button class="primary" @onclick="CreateAgent" disabled="@string.IsNullOrWhiteSpace(newAgentName)">Add agent (token)</button>
+                <label>New agent name <input @bind="newAgentName" @bind:event="oninput" /></label>
+                <button @onclick="@(() => AgentAction(async () => { token = await Api.CreateAgentAsync(SiteId, new AgentInput(newAgentName)); newAgentName = ""; }))" disabled="@string.IsNullOrWhiteSpace(newAgentName)">Create token</button>
             </div>
         </AuthorizeView>
+        @if (agentError is not null) { <p class="error" role="alert">@agentError</p> }
         @if (token is not null)
         {
             <div class="token">
-                <b>Enrollment token (shown once, valid 24 h):</b>
+                <b>Enrollment token (shown once, valid 24 hours)</b>
                 <code>@token.EnrollmentToken</code>
                 <p class="small">On the agent host: <code>sudo ./install.sh --api-url &lt;api-url&gt; --token @token.EnrollmentToken</code></p>
             </div>
         }
-    </section>
-
-    @if (discoveryAgent is not null)
-    {
-        <section class="card">
-            <h3>Discovery via @discoveryAgent.Name</h3>
-            <div class="form-row">
-                <label>CIDR <input @bind="discoveryCidr" placeholder="10.20.0.0/24" /></label>
-                <label>VLAN <input type="number" @bind="discoveryVlan" /></label>
-                <button class="primary" @onclick="RunDiscovery" disabled="@discoveryRunning">@(discoveryRunning ? "Scanning…" : "Scan")</button>
-                <button @onclick="() => discoveryAgent = null">Close</button>
-            </div>
-            @if (discovery is not null)
-            {
-                @if (discovery.Error is not null) { <p class="error">@discovery.Error</p> }
-                <table class="grid">
-                    <thead><tr><th>Address</th><th>Hostname</th><th>MAC</th><th>Latency</th><th></th></tr></thead>
-                    <tbody>
-                    @foreach (var h in discovery.Hosts)
-                    {
-                        var byMac = h.MacAddress is null ? null : devices.FirstOrDefault(d => d.MacAddress == h.MacAddress);
-                        var known = byMac is not null || devices.Any(d => d.Address == h.Address);
-                        var moved = byMac is not null && byMac.Address != h.Address;
-                        <tr>
-                            <td>@h.Address @if (moved) { <span class="error small">(@byMac!.Name was @byMac.Address)</span> }</td><td>@(h.Hostname ?? "-") @if (h.HostnameSource is not null and not "dns") { <small class="muted">(@h.HostnameSource)</small> }</td><td>@h.MacAddress</td><td>@(h.LatencyMs is null ? "-" : h.LatencyMs + " ms")</td>
-                            <td>@if (moved) { <button class="small" @onclick="() => MoveDevice(byMac!, h.Address)">Update address</button> } else if (known) { <span class="muted">monitored</span> } else { <button class="small" @onclick="() => AddDiscovered(h)">Monitor</button> }</td>
-                        </tr>
-                    }
-                    </tbody>
-                </table>
-            }
-        </section>
-    }
-
-    @if (gateway is not null)
-    {
-        var gc = gateway.Checks.FirstOrDefault(c => c.Type == CheckType.GatewayPing);
-        <section class="card">
-            <h3>Gateway <small class="muted">TCP reachability probed from Azure, outside the site</small></h3>
-            <p>
-                @if (string.IsNullOrEmpty(gateway.Address)) { <span class="muted">No public address set: the agent-offline alert cannot say whether the site's line is down.</span> }
-                else if (gc is null) { <span class="muted">no gateway check</span> }
-                else
-                {
-                    <StateBadge State="gc.State" />
-                    <span>@gateway.Address @(gc.Port is null ? "(ICMP, needs Worker:GatewayIcmpEnabled)" : $"(tcp/{gc.Port})") @(gc.LastLatencyMs is null ? "" : $"{gc.LastLatencyMs} ms")</span>
-                    <span class="muted small">every @gc.IntervalSec s, down after @gc.FailureThreshold failures, last probe @Ago(gc.LastResultUtc)</span>
-                    @if (!gc.Enabled) { <span class="muted">(disabled)</span> }
-                    <text> · </text><a href="devices/@gateway.Id">history</a>
-                }
-            </p>
-            <AuthorizeView Roles="Nms.Admin,Nms.Operator">
-                <p class="small muted">@(string.IsNullOrEmpty(gateway.Address) ? "Set the public address and port" : "Change the address or port") in <a href="sites/@SiteId/settings">site settings</a>.</p>
-            </AuthorizeView>
-        </section>
-    }
-
-    <section class="card">
-        <h3>Devices</h3>
-        <AuthorizeView Roles="Nms.Admin,Nms.Operator">
-            <div class="form-row">
-                <input placeholder="Name" @bind="dev.Name" />
-                <input placeholder="IP or hostname" @bind="dev.Address" />
-                <input placeholder="MAC (optional)" @bind="dev.Mac" style="width:11em" />
-                <input type="number" placeholder="VLAN" @bind="dev.VlanId" style="width:6em" />
-                <input placeholder="tags, comma separated" @bind="dev.Tags" />
-                <label><input type="checkbox" @bind="dev.IsCritical" /> critical</label>
-                <button class="primary" @onclick="CreateDevice" disabled="@(string.IsNullOrWhiteSpace(dev.Name) || string.IsNullOrWhiteSpace(dev.Address))">Add device</button>
-            </div>
-            @if (error is not null) { <p class="error">@error</p> }
-        </AuthorizeView>
-        <table class="grid">
-            <thead><tr><th>Device</th><th>Address</th><th>MAC</th><th>VLAN</th><th>Checks</th><th>Tags</th></tr></thead>
-            <tbody>
-            @foreach (var d in devices.Where(d => d.Kind == DeviceKind.Host).OrderBy(d => Worst(d)).ThenBy(d => d.Name))
-            {
-                <tr class="@(d.IsCritical ? "" : "muted")">
-                    <td><a href="devices/@d.Id">@d.Name</a>@(d.IsCritical ? "" : " (non-critical)")</td>
-                    <td>@d.Address</td>
-                    <td class="small">@d.MacAddress</td>
-                    <td>@d.VlanId</td>
-                    <td>@foreach (var c in d.Checks) { <StateBadge State="c.State" Title="@CheckLabel(c)" /> }</td>
-                    <td class="small">@string.Join(", ", d.Tags)</td>
-                </tr>
-            }
-            </tbody>
-        </table>
-    </section>
+    </details>
 
     <AuthorizeView Roles="Nms.Admin,Nms.Operator">
         <details class="card" @ontoggle="LoadActivity">
             <summary>Recent changes at this site</summary>
-            @if (activity is null) { <p class="muted small">Loading…</p> }
-            else if (activity.Count == 0) { <p class="muted small">No changes recorded yet.</p> }
+            @if (activity is null) { <p class="muted">Loading</p> }
+            else if (activity.Count == 0) { <p class="muted">No changes recorded yet.</p> }
             else { <AuditTable Events="activity" /> <p class="small"><a href="audit">Full audit log</a></p> }
         </details>
     </AuthorizeView>
 }
 
 @code {
-    private List<AuditEvent>? activity;
-    private async Task LoadActivity() { activity ??= await Api.GetAuditAsync(SiteId, 20); }
     [Parameter] public Guid SiteId { get; set; }
+    /// <summary>Opens a device's panel; problem links on the home page and in Alerts use it.</summary>
+    [SupplyParameterFromQuery(Name = "device")] public Guid? DeviceQuery { get; set; }
+
     private Site? site;
+    private List<Site> sites = new();
     private List<Agent> agents = new();
-    private List<Device> devices = new();
+    private List<Device> devices = new(), hosts = new();
     private Device? gateway;
+    private List<IncidentView> incidents = new();
+    private Dictionary<Guid, IReadOnlyList<TimelineSpan>> strips = new();
+    private Dictionary<Guid, Status> status = new();
+    private bool missing;
+    private int version;
+    private (Guid, Guid?) shown;
+
+    private Guid? selected;
+    private bool onlyProblems, focusPanel;
+    private DevicePanel? panel;
+    private readonly Dictionary<Guid, ElementReference> rowButtons = new();
+
+    private bool adding, scanning, busy;
+    private DeviceForm dev = new();
+    private string? error, agentError;
     private string newAgentName = "";
     private AgentCreated? token;
-    private DeviceForm dev = new();
-    private string? error;
-    private Agent? discoveryAgent;
-    private string discoveryCidr = "";
-    private int? discoveryVlan;
-    private bool discoveryRunning;
-    private DiscoveryResult? discovery;
+    private Guid scanAgent;
+    private string scanCidr = "";
+    private int? scanVlan;
+    private bool scanRunning;
+    private DiscoveryResult? found;
+    private List<AuditEvent>? activity;
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task LoadAsync()
     {
-        await Load();
-        await Live.EnsureConnectedAsync(SiteId);
-        Live.Changed += OnChanged;
-    }
-
-    private async Task Load()
-    {
-        site = await Api.GetSiteAsync(SiteId);
-        agents = await Api.GetAgentsAsync(SiteId);
-        devices = await Api.GetDevicesAsync(SiteId);
-        gateway = devices.FirstOrDefault(d => d.Kind == DeviceKind.Gateway);
-    }
-    private async Task OnChanged() { await Load(); await InvokeAsync(StateHasChanged); }
-    public void Dispose() => Live.Changed -= OnChanged;
-
-    private async Task CreateAgent() { token = await Api.CreateAgentAsync(SiteId, new AgentInput(newAgentName)); newAgentName = ""; agents = await Api.GetAgentsAsync(SiteId); }
-    private async Task Reissue(Guid id) { token = await Api.ReissueTokenAsync(id); agents = await Api.GetAgentsAsync(SiteId); }
-    private async Task Revoke(Guid id) { await Api.RevokeAgentAsync(id); agents = await Api.GetAgentsAsync(SiteId); }
-
-    private void OpenDiscovery(Agent a)
-    {
-        discoveryAgent = a; discovery = null;
-        var first = a.Interfaces.FirstOrDefault();
-        if (first is not null) { discoveryCidr = $"{first.Address}/{first.PrefixLength}"; discoveryVlan = first.VlanId; }
-    }
-    private async Task RunDiscovery()
-    {
-        if (discoveryAgent is null) return;
-        discoveryRunning = true; discovery = null; error = null;
-        try
-        {
-            var id = await Api.StartDiscoveryAsync(discoveryAgent.Id, discoveryCidr, discoveryVlan);
-            for (var i = 0; i < 60 && discovery is null; i++) { await Task.Delay(1000); discovery = await Api.GetDiscoveryAsync(id); }
-            if (discovery is null) error = "Discovery timed out";
-        }
-        catch (Exception ex) { error = ex.Message; }
-        finally { discoveryRunning = false; }
-    }
-    private async Task AddDiscovered(DiscoveredHost h)
-    {
-        // Name the device after its hostname when DNS knows one (short label, since the site is implied); fall back to the address.
-        var name = h.Hostname is null ? h.Address : h.Hostname.Split('.')[0];
-        await Api.CreateDeviceAsync(SiteId, new DeviceInput(name, h.Address, discoveryVlan, true, [], null, h.MacAddress));
-        devices = await Api.GetDevicesAsync(SiteId);
-    }
-    /// <summary>DHCP gave a known device (same MAC) a new address: keep its checks and history, change the address.</summary>
-    private async Task MoveDevice(Device d, string address)
-    {
-        error = null;
-        try
-        {
-            await Api.UpdateDeviceAsync(d.Id, new DeviceInput(d.Name, address, d.VlanId, d.IsCritical, d.Tags, d.Notes, d.MacAddress));
-            devices = await Api.GetDevicesAsync(SiteId);
-        }
-        catch (Exception ex) { error = ex.Message; }
+        var id = SiteId;
+        var s = await Api.GetSiteAsync(id);
+        if (s is null) { if (id == SiteId) { missing = true; site = null; } return; }
+        var (ag, dv, inc, tl, all) = (Api.GetAgentsAsync(id), Api.GetDevicesAsync(id), Api.GetIncidentDetailsAsync(true, id), Api.GetDeviceTimelinesAsync(id), Api.GetSitesAsync());
+        await Task.WhenAll(ag, dv, inc, tl, all);
+        if (id != SiteId) { await LoadAsync(); return; }     // the operator switched sites meanwhile
+        (site, missing, agents, sites, incidents) = (s, false, ag.Result, all.Result, inc.Result);
+        strips = tl.Result.ToDictionary(t => t.Id, t => t.Spans);
+        SetDevices(dv.Result);
+        version++;
     }
 
-    private async Task CreateDevice()
+    private void SetDevices(List<Device> list)
     {
-        error = null;
-        try
-        {
-            var tags = (dev.Tags ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            await Api.CreateDeviceAsync(SiteId, new DeviceInput(dev.Name, dev.Address, dev.VlanId, dev.IsCritical, tags, null, dev.Mac));
-            dev = new(); devices = await Api.GetDevicesAsync(SiteId);
-        }
-        catch (ApiException ex) { error = ex.Message; }
+        status = list.ToDictionary(d => d.Id, d => StatusModel.OfDevice(d, AgentsOnline, incidents));
+        devices = list;
+        hosts = list.Where(d => d.Kind == DeviceKind.Host).ToList();
+        gateway = list.FirstOrDefault(d => d.Kind == DeviceKind.Gateway);
     }
 
-    private static int Worst(Device d) => d.Checks.Count == 0 ? 3 : d.Checks.Min(c => c.State switch { CheckState.Down => 0, CheckState.Degraded => 1, CheckState.Unknown => 2, _ => 3 });
-    private static string CheckLabel(Check c) => c.Type + (c.Port is null ? "" : ":" + c.Port) + (c.LastLatencyMs is null ? "" : $" {c.LastLatencyMs} ms");
-    private static string Ago(DateTimeOffset? t) => t is null ? "never" : (DateTimeOffset.UtcNow - t.Value) switch
+    protected override async Task OnParametersSetAsync()
     {
-        { TotalSeconds: < 90 } s => $"{(int)s.TotalSeconds}s ago",
-        { TotalMinutes: < 90 } s => $"{(int)s.TotalMinutes}m ago",
-        { TotalHours: < 36 } s => $"{(int)s.TotalHours}h ago",
-        var s => $"{(int)s.TotalDays}d ago",
+        if (shown == (SiteId, DeviceQuery)) return;
+        var switched = shown.Item1 != SiteId && shown.Item1 != Guid.Empty;
+        shown = (SiteId, DeviceQuery);
+        selected = DeviceQuery;
+        if (!switched) return;
+        (site, token, found, activity, error, agentError, adding, scanning, onlyProblems, missing) = (null, null, null, null, null, null, false, false, false, false);
+        rowButtons.Clear();
+        await ReloadAsync();
+    }
+
+    private List<Agent> Online => agents.Where(a => a.Status == AgentStatus.Online).ToList();
+    private bool AgentsOnline => agents.Any(a => a.Status == AgentStatus.Online);
+    private Device? Selected => selected is { } id ? hosts.FirstOrDefault(d => d.Id == id) : null;
+    private IEnumerable<Device> Rows => hosts.Where(d => !onlyProblems || status[d.Id].IsProblem).OrderBy(d => StatusModel.Severity(status[d.Id].State)).ThenBy(d => d.Name);
+    private Check? GatewayCheck => gateway?.Checks.FirstOrDefault(c => c.Type == CheckType.GatewayPing);
+    private string GatewayText => GatewayCheck switch
+    {
+        null or { Enabled: false } => "Not checked",
+        { State: CheckState.Up } c => c.LastLatencyMs is { } ms ? $"Reachable, {ms} ms" : "Reachable",
+        { State: CheckState.Down } c => c.StateChangedUtc is { } t ? $"No answer for {StatusModel.Span(DateTimeOffset.UtcNow - t)}" : "No answer",
+        { State: CheckState.Degraded } => "Missing answers",
+        _ => "Waiting for results",
     };
+    private string AgentText => agents.Count switch
+    {
+        0 => "None yet",
+        1 => agents[0].Status switch { AgentStatus.Online => $"Online, {agents[0].Version}", AgentStatus.Offline => $"Offline, last seen {StatusModel.Ago(agents[0].LastSeenUtc)}", AgentStatus.Revoked => "Revoked", _ => "Not enrolled yet" },
+        _ => $"{Online.Count} of {agents.Count} online",
+    };
+
+    private async Task Pick(Guid id)
+    {
+        selected = id; focusPanel = true;
+        await SetUrl($"sites/{SiteId}?device={id}");
+    }
+    private async Task Close()
+    {
+        var id = selected; selected = null;
+        await SetUrl($"sites/{SiteId}");
+        if (id is { } d && rowButtons.TryGetValue(d, out var b)) try { await b.FocusAsync(preventScroll: true); } catch (JSException) { /* the row is filtered out */ }
+    }
+    // Keeps the address shareable without a navigation, which would scroll the list back to the top.
+    private async Task SetUrl(string url) { try { await Js.InvokeVoidAsync("history.replaceState", null, "", "/" + url); } catch (JSDisconnectedException) { } }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusPanel || panel is null) return;
+        focusPanel = false;
+        try { await panel.FocusAsync(); } catch (JSException) { }
+    }
+
+    private async Task LoadActivity() { activity ??= await Api.GetAuditAsync(SiteId, 20); }
+
+    private async Task AgentAction(Func<Task> action)
+    {
+        agentError = null;
+        try { await action(); await ReloadAsync(); }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { agentError = ex.Message; }
+    }
+
+    private void ToggleScan()
+    {
+        scanning = !scanning; adding = false; error = null;
+        if (scanning && Online.All(a => a.Id != scanAgent) && Online.Count > 0) PickAgent(Online[0].Id);
+    }
+    private void PickAgent(Guid id)
+    {
+        scanAgent = id; found = null;
+        if (agents.First(a => a.Id == id).Interfaces.FirstOrDefault() is { } i) { scanCidr = $"{i.Address}/{i.PrefixLength}"; scanVlan = i.VlanId; }
+    }
+    private async Task Scan()
+    {
+        var at = SiteId;
+        scanRunning = true; found = null; error = null;
+        try
+        {
+            var id = await Api.StartDiscoveryAsync(scanAgent, scanCidr.Trim(), scanVlan);
+            DiscoveryResult? result = null;
+            for (var i = 0; i < 60 && result is null && at == SiteId; i++) { await Task.Delay(1000); result = await Api.GetDiscoveryAsync(id); }
+            if (at != SiteId) return;
+            found = result;
+            if (result is null) error = "The scan didn't finish within a minute. Try a smaller range.";
+        }
+        catch (ApiException ex) when (ex.Status == 409) { if (at == SiteId) error = "The agent isn't connected right now. Try again in a minute."; }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { if (at == SiteId) error = ex.Message; }
+        finally { scanRunning = false; }
+    }
+
+    private async Task DeviceAction(Func<Task> action)
+    {
+        error = null; busy = true;
+        try { await action(); await ReloadAsync(); }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { error = ex.Message; }
+        finally { busy = false; }
+    }
+    // Name the device after its hostname when one is known (short label, since the site is implied); fall back to the address.
+    private Task AddDiscovered(DiscoveredHost h) => DeviceAction(() =>
+        Api.CreateDeviceAsync(SiteId, new DeviceInput(h.Hostname is null ? h.Address : h.Hostname.Split('.')[0], h.Address, scanVlan, true, [], null, h.MacAddress)));
+    /// <summary>DHCP gave a known device (same MAC) a new address: keep its checks and history, change the address.</summary>
+    private Task MoveDevice(Device d, string address) => DeviceAction(() =>
+        Api.UpdateDeviceAsync(d.Id, new DeviceInput(d.Name, address, d.VlanId, d.IsCritical, d.Tags, d.Notes, d.MacAddress)));
+    private Task CreateDevice() => DeviceAction(async () =>
+    {
+        var tags = (dev.Tags ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        await Api.CreateDeviceAsync(SiteId, new DeviceInput(dev.Name, dev.Address, dev.VlanId, dev.IsCritical, tags, null, dev.Mac));
+        dev = new(); adding = false;
+    });
 
     private sealed class DeviceForm { public string Name { get; set; } = ""; public string Address { get; set; } = ""; public int? VlanId { get; set; } public string? Tags { get; set; } public bool IsCritical { get; set; } = true; public string? Mac { get; set; } }
 }

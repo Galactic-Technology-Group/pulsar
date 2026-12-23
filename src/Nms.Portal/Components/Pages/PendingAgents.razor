@@ -3,8 +3,8 @@
 @inject LiveUpdates Live
 @implements IDisposable
 
-<PageTitle>Pending agents</PageTitle>
-<h1>Pending agents <small class="muted">boxes showing an enrollment code, waiting to be assigned to a site</small></h1>
+<PageTitle>Pending agents - Pulsar</PageTitle>
+<header class="page-head"><div><div class="crumb"><a href="">All sites</a><span class="sep" aria-hidden="true">/</span><h1>Pending agents</h1></div><p>Boxes showing an enrollment code, waiting to be assigned to a site</p></div></header>
 
 @if (claims is null) { <p class="muted">Loading…</p> }
 else if (claims.Count == 0)

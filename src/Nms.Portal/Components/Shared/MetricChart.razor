@@ -5,31 +5,32 @@
 }
 else
 {
-    <svg viewBox="0 0 @W @H" class="chart" preserveAspectRatio="none" role="img" aria-label="@Label over time">
-        <line x1="@Pad" y1="@(H - Pad)" x2="@(W - Pad)" y2="@(H - Pad)" class="axis" />
-        <line x1="@Pad" y1="@Pad" x2="@Pad" y2="@(H - Pad)" class="axis" />
+    <div class="chart-top"><span>@Format(Hi)</span></div>
+    <svg viewBox="0 0 @W @H" class="chart" preserveAspectRatio="none" role="img" aria-label="@Label over time, now @Format(Points[^1].Value)">
+        <line x1="0" y1="@(H - 1)" x2="@W" y2="@(H - 1)" class="axis" />
+        <line x1="0" y1="1" x2="@W" y2="1" class="axis" />
         @if (Points.Any(p => p.Min is not null))
         {
             <polygon points="@Band" class="band" />
         }
         @if (Limit is { } l && l >= Lo && l <= Hi)
         {
-            <line x1="@Pad" y1="@Y(l).ToString("F1")" x2="@(W - Pad)" y2="@Y(l).ToString("F1")" class="limit" />
+            <line x1="0" y1="@F(Y(l))" x2="@W" y2="@F(Y(l))" class="limit" />
         }
         <polyline points="@Line" class="line" />
-        <text x="@Pad" y="@(Pad - 4)" class="label">@Format(Hi)</text>
-        <text x="@(Pad + 4)" y="@(H - Pad - 4)" class="label">@Format(Lo)</text>
-        <text x="@Pad" y="@(H - 2)" class="label">@Points[0].Time.ToLocalTime().ToString("g")</text>
-        <text x="@(W - Pad)" y="@(H - 2)" class="label" text-anchor="end">@Points[^1].Time.ToLocalTime().ToString("g")</text>
     </svg>
+    <div class="chart-bottom"><span>@StatusModel.Span(DateTimeOffset.UtcNow - Points[0].Time) ago</span><span>@(DateTimeOffset.UtcNow - Points[^1].Time < TimeSpan.FromMinutes(11) ? "Now" : StatusModel.Ago(Points[^1].Time))</span></div>
 }
 
 @code {
     [Parameter] public List<MetricPoint> Points { get; set; } = new();
     [Parameter] public Func<double, string> Format { get; set; } = v => v.ToString("0.##");
     [Parameter] public double? Limit { get; set; }
+    /// <summary>Top of the scale when the reading has a natural one (100 for a percentage).</summary>
+    [Parameter] public double? Ceiling { get; set; }
     [Parameter] public string Label { get; set; } = "Reading";
-    const int W = 800, H = 180, Pad = 24;
+    const int W = 800, H = 160;
+    static string F(double v) => v.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
 
     double Lo => Math.Min(0, Points.Min(p => p.Min ?? p.Value));
     double Hi
@@ -37,16 +38,17 @@ else
         get
         {
             var max = Math.Max(Points.Max(p => p.Max ?? p.Value), Limit ?? double.MinValue);
+            if (Ceiling is { } c && max <= c) return c;
             return max <= Lo ? Lo + 1 : max * 1.05;
         }
     }
     double X(DateTimeOffset t)
     {
         var (a, b) = (Points[0].Time, Points[^1].Time);
-        return b == a ? W / 2.0 : Pad + (t - a).TotalSeconds / (b - a).TotalSeconds * (W - 2.0 * Pad);
+        return b == a ? W / 2.0 : (t - a).TotalSeconds / (b - a).TotalSeconds * W;
     }
-    double Y(double v) => (H - Pad) - (v - Lo) / (Hi - Lo) * (H - 2 * Pad);
-    string Line => string.Join(" ", Points.Select(p => $"{X(p.Time):F1},{Y(p.Value):F1}"));
-    string Band => string.Join(" ", Points.Select(p => $"{X(p.Time):F1},{Y(p.Max ?? p.Value):F1}")
-        .Concat(Points.AsEnumerable().Reverse().Select(p => $"{X(p.Time):F1},{Y(p.Min ?? p.Value):F1}")));
+    double Y(double v) => H - 1 - (v - Lo) / (Hi - Lo) * (H - 2);
+    string Line => string.Join(" ", Points.Select(p => $"{F(X(p.Time))},{F(Y(p.Value))}"));
+    string Band => string.Join(" ", Points.Select(p => $"{F(X(p.Time))},{F(Y(p.Max ?? p.Value))}")
+        .Concat(Points.AsEnumerable().Reverse().Select(p => $"{F(X(p.Time))},{F(Y(p.Min ?? p.Value))}")));
 }

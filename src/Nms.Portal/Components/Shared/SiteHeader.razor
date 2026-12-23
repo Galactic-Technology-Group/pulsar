@@ -1,0 +1,28 @@
+@* Name, site switcher, key facts and tabs, the same on every page of a site. *@
+@inject NavigationManager Nav
+
+<header>
+    <div class="page-head" style="margin-bottom:12px">
+        <div class="crumb"><a href="">All sites</a><span class="sep" aria-hidden="true">/</span><h1>@Site.Name</h1></div>
+        @if (Sites.Count > 1)
+        {
+            <label class="actions-row muted">Switch site
+                <select value="@Site.Id" @onchange="Switch">@foreach (var s in Sites) { <option value="@s.Id">@s.Name</option> }</select>
+            </label>
+        }
+    </div>
+    @if (ChildContent is not null) { <dl class="facts">@ChildContent</dl> }
+    <nav class="tabs" aria-label="Site">
+        <a href="sites/@Site.Id" aria-current="@(Settings ? null : "page")">Devices</a>
+        <AuthorizeView Roles="Nms.Admin,Nms.Operator"><a href="sites/@Site.Id/settings" aria-current="@(Settings ? "page" : null)">Settings</a></AuthorizeView>
+    </nav>
+</header>
+
+@code {
+    [Parameter, EditorRequired] public Site Site { get; set; } = null!;
+    [Parameter] public IReadOnlyList<Site> Sites { get; set; } = [];
+    [Parameter] public bool Settings { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private void Switch(ChangeEventArgs e) { if (Guid.TryParse(e.Value?.ToString(), out var id) && id != Site.Id) Nav.NavigateTo($"sites/{id}{(Settings ? "/settings" : "")}"); }
+}
