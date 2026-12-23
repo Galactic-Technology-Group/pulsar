@@ -6,10 +6,9 @@
 @if (site is null) { <p class="muted">Loading…</p> }
 else
 {
-    <PageTitle>@site.Name settings</PageTitle>
-    <p class="small"><a href="sites/@SiteId">← @site.Name</a></p>
-    <h1>@site.Name <small class="muted">site settings</small></h1>
-    <p class="small muted">Settings on this page apply to this site only. App-wide notification channels, rules, credentials and agent releases are under <AuthorizeView Roles="Nms.Admin"><Authorized><a href="settings">App settings</a></Authorized><NotAuthorized>App settings (administrators)</NotAuthorized></AuthorizeView>.</p>
+    <PageTitle>@site.Name settings - Pulsar</PageTitle>
+    <SiteHeader Site="site" Sites="sites" Settings="true" />
+    <p class="muted">Settings on this page apply to this site only. Settings for all sites are under <AuthorizeView Roles="Nms.Admin"><Authorized><a href="settings">Settings</a></Authorized><NotAuthorized>Settings, which administrators can open</NotAuthorized></AuthorizeView>.</p>
 
     <section class="card">
         <h3>General</h3>
@@ -43,23 +42,23 @@ else
             <div class="form-row">
                 <label>Public address <input @bind="gatewayAddress" placeholder="203.0.113.1 or site.example.com" style="min-width:18em" /></label>
                 <label>TCP port <input type="number" @bind="gatewayPort" placeholder="443" style="width:6em" /></label>
-                <button class="primary" @onclick="SaveGateway" disabled="@(gatewayPort is null || gatewayAddress == gateway.Address && gatewayPort == GatewayCheck?.Port)">Save</button>
+                <button @onclick="SaveGateway" disabled="@(gatewayPort is null || gatewayAddress == gateway.Address && gatewayPort == GatewayCheck?.Port)">Save</button>
             </div>
             <p class="small muted">When the site's agent goes offline, this check tells a dead line from a dead agent. Azure cannot ping outward, so the worker opens a TCP connection instead: a reply or a refusal both count as reachable, silence does not. Pick a port the gateway answers on from the internet (HTTPS admin, SSL-VPN, SSH).</p>
             @if (gatewayError is not null) { <p class="error">@gatewayError</p> }
         </section>
     }
 
-    <SnmpCredentialsEditor SiteId="SiteId" />
+    <SnmpCredentialsEditor SiteId="SiteId" @key="@($"snmp{SiteId}")" />
 
     <AuthorizeView Roles="Nms.Admin">
-        <Authorized><AlertRulesEditor SiteId="SiteId" /></Authorized>
+        <Authorized><AlertRulesEditor SiteId="SiteId" @key="SiteId" /></Authorized>
         <NotAuthorized>
             <section class="card"><h3>Alert rules</h3><p class="small muted">Only administrators can see and change where this site's alerts go.</p></section>
         </NotAuthorized>
     </AuthorizeView>
 
-    <MaintenanceEditor SiteId="SiteId" />
+    <MaintenanceEditor SiteId="SiteId" @key="@($"maintenance{SiteId}")" />
 
     <AuthorizeView Roles="Nms.Admin">
         <section class="card">
@@ -82,6 +81,7 @@ else
     [Parameter] public Guid SiteId { get; set; }
 
     private Site? site;
+    private List<Site> sites = new();
     private GeneralForm g = new();
     private bool savedGeneral;
     private string? generalError;
@@ -97,7 +97,9 @@ else
     protected override async Task OnParametersSetAsync()
     {
         site = await Api.GetSiteAsync(SiteId);
-        if (site is null) { Nav.NavigateTo("sites"); return; }
+        if (site is null) { Nav.NavigateTo(""); return; }
+        sites = await Api.GetSitesAsync();
+        (savedGeneral, generalError, gatewayError, confirmDelete, deleteName) = (false, null, null, false, "");
         g = new GeneralForm { Name = site.Name, TimeZone = site.TimeZone, VlanMode = site.VlanMode, Address = site.Address, Latitude = site.Latitude, Longitude = site.Longitude };
         await LoadGateway();
     }
@@ -138,7 +140,7 @@ else
     {
         if (site is null || deleteName != site.Name) return;
         await Api.DeleteSiteAsync(SiteId);
-        Nav.NavigateTo("sites");
+        Nav.NavigateTo("");
     }
 
     private sealed class GeneralForm

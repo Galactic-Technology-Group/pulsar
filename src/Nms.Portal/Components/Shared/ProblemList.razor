@@ -1,0 +1,47 @@
+@* Incidents as problems: what, where, for how long, and Acknowledge. Used by the home page and Alerts. *@
+@inject NmsApiClient Api
+
+<ul class="problems">
+    @foreach (var i in Items)
+    {
+        <li @key="i.Id" class="@(i.ClosedUtc is null ? "" : "closed")">
+            <div class="what">
+                <StatusMark State="StatusModel.StateOf(i)" />
+                <div><b><a href="@StatusModel.Link(i)">@StatusModel.Title(i)</a></b><span class="detail">@StatusModel.Detail(i)</span></div>
+            </div>
+            <div class="where"><a href="sites/@i.SiteId">@i.SiteName</a></div>
+            <div class="age num" title="Since @i.OpenedUtc.ToString("u")">
+                @if (i.ClosedUtc is { } end) { <text>Lasted @StatusModel.Span(end - i.OpenedUtc), ended @StatusModel.Ago(end)</text> }
+                else { @StatusModel.Span(DateTimeOffset.UtcNow - i.OpenedUtc) }
+            </div>
+            <div class="do">
+                @if (i.AckBy is not null) { <span class="small">Acknowledged by @i.AckBy</span> }
+                else if (i.ClosedUtc is null)
+                {
+                    <AuthorizeView Roles="Nms.Admin,Nms.Operator">
+                        <button class="small" @onclick="() => Ack(i)" disabled="@(busy == i.Id)" aria-label="Acknowledge: @StatusModel.Title(i)">Acknowledge</button>
+                    </AuthorizeView>
+                }
+            </div>
+            @if (error?.Id == i.Id) { <p class="error small" role="alert">Couldn't acknowledge this problem. @error?.Text</p> }
+        </li>
+    }
+    @ChildContent
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<IncidentView> Items { get; set; } = [];
+    [Parameter] public EventCallback OnAcknowledged { get; set; }
+    /// <summary>Further list items, after the problems.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private Guid? busy;
+    private (Guid Id, string Text)? error;
+
+    private async Task Ack(IncidentView i)
+    {
+        busy = i.Id; error = null;
+        try { await Api.AckIncidentAsync(i.Id); await OnAcknowledged.InvokeAsync(); }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { error = (i.Id, ex.Message); }
+        finally { busy = null; }
+    }
+}

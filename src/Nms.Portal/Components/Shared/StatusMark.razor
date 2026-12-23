@@ -1,0 +1,3 @@
+@* Colored shape for a state: circle up, triangle over limit, square down, diamond no data. Always next to words. *@
+<span class="mark @StatusModel.Css(State)" aria-hidden="true"></span>
+@code { [Parameter, EditorRequired] public TimelineState State { get; set; } }

@@ -20,14 +20,14 @@
         @foreach (var r in inherited)
         {
             <tr class="muted"><td>@r.Name</td><td>@Target(r)</td><td>@r.Channel?.Name</td><td>@(r.CriticalOnly ? "yes" : "no")</td><td>@r.CooldownSec s</td>
-                <td class="small"><a href="settings">edit in app settings</a></td></tr>
+                <td class="small"><a href="settings">edit in settings</a></td></tr>
         }
         @if (own.Count == 0 && inherited.Count == 0) { <tr><td colspan="6" class="muted small">No rules: incidents are recorded but nobody is notified.</td></tr> }
         </tbody>
     </table>
     @if (channels.Count == 0)
     {
-        <p class="small muted">Add a notification channel in <a href="settings">app settings</a> first.</p>
+        <p class="small muted">Add a notification channel in <a href="settings">settings</a> first.</p>
     }
     else
     {
@@ -44,7 +44,7 @@
             <select @bind="f.ChannelId"><option value="">— channel —</option>@foreach (var c in channels) { <option value="@c.Id">@c.Name</option> }</select>
             <label><input type="checkbox" @bind="f.CriticalOnly" /> critical only</label>
             <label>cooldown <input type="number" @bind="f.CooldownSec" style="width:6em" /> s</label>
-            <button class="primary" @onclick="Create" disabled="@(string.IsNullOrWhiteSpace(f.Name) || f.ChannelId is null || f.Scope == AlertScope.Tag && string.IsNullOrWhiteSpace(f.Tag))">Add rule</button>
+            <button @onclick="Create" disabled="@(string.IsNullOrWhiteSpace(f.Name) || f.ChannelId is null || f.Scope == AlertScope.Tag && string.IsNullOrWhiteSpace(f.Tag))">Add rule</button>
         </div>
     }
     @if (error is not null) { <p class="error">@error</p> }

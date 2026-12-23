@@ -1,0 +1,147 @@
+@* One device beside the site's table: state, trend, readings, checks. Editing lives on the device page. *@
+@inject NmsApiClient Api
+
+<aside class="panel" aria-label="Device details" @onkeydown="@(e => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask)">
+    <div class="panel-head">
+        <div><h2 @ref="heading" tabindex="-1">@Device.Name</h2><div class="mono muted">@Device.Address@(Device.VlanId is { } v ? $" · VLAN {v}" : "")</div></div>
+        <button class="icon" aria-label="Close device details" @onclick="OnClose">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l10 10M13 3L3 13" /></svg>
+        </button>
+    </div>
+    <div class="headline"><StatusMark State="Status.State" /><span>@Headline</span></div>
+
+    @if (error is not null) { <p class="error small" role="alert">Couldn't load this device's history. @error</p> }
+    @if (chartFor is not null)
+    {
+        <h3>@ChartTitle
+            <span class="range" role="group" aria-label="Period">
+                @foreach (var (h, t) in new[] { (1, "1 h"), (24, "24 h"), (168, "7 d") })
+                {
+                    <button class="small @(hours == h ? "active" : "")" aria-pressed="@(hours == h ? "true" : "false")" @onclick="() => SetHours(h)">@t</button>
+                }
+            </span>
+        </h3>
+        @if (chartFor != Device.Id) { <p class="muted" style="height:160px">Loading</p> }
+        else if (key is not null) { <MetricChart Points="metric" Format="key.Metric.Format" Label="@key.Metric.Name" Limit="LimitOf(key)" Ceiling="@(key.Metric.Unit == "%" ? 100 : null)" /> }
+        else { <LatencyChart Points="latency" /> }
+    }
+
+    @foreach (var c in Device.Checks.Where(c => c.Type == CheckType.Snmp && c.Enabled))
+    {
+        var readings = StatusModel.Readings(c);
+        var template = SnmpTemplates.Find(c.SnmpTemplate);
+        if (template is null || readings.Count == 0) { continue; }
+        <h4>@template.Name @if (Status.State == TimelineState.NoData || c.State == CheckState.Down) { <span class="small muted">last read @StatusModel.Ago(c.LastResultUtc)</span> }</h4>
+        @if (c.SnmpTemplate == "interfaces")
+        {
+            // A switch has dozens of rows of five readings; the panel says how many are up and the device page lists them.
+            var ports = readings.Where(r => r.Key == "ifOperStatus").ToList();
+            <dl class="pairs"><div><dt>Interfaces up</dt><dd>@ports.Count(r => r.Value == 1) of @ports.Count</dd></div></dl>
+        }
+        else
+        {
+            <dl class="pairs">
+                @foreach (var r in readings.Take(MaxReadings))
+                {
+                    if (template.Metric(r.Key) is not { } m) { continue; }
+                    <div class="@(Breached(c.Id, r) ? "breached" : "")"><dt>@m.Name@(r.Instance is null ? "" : $", {r.Instance}")</dt><dd>@m.Format(r.Value)@if (Breached(c.Id, r)) { <span class="sr"> over limit</span> }</dd></div>
+                }
+            </dl>
+            @if (readings.Count > MaxReadings) { <p class="small muted">@(readings.Count - MaxReadings) more on the device page.</p> }
+        }
+    }
+
+    <h4>Checks</h4>
+    @if (Device.Checks.Count == 0) { <p class="muted">No checks. Nothing is monitored on this device yet.</p> }
+    <dl class="pairs">
+        @foreach (var c in Device.Checks)
+        {
+            <div><dt>@StatusModel.CheckName(c)<br /><span class="small muted">@(c.Enabled ? $"every {StatusModel.Span(TimeSpan.FromSeconds(c.IntervalSec))}, last {StatusModel.Ago(c.LastResultUtc)}" : "disabled")</span></dt>
+                <dd>@(!c.Enabled ? "Off" : c.State switch { CheckState.Up => c.LastLatencyMs is { } ms ? $"{ms} ms" : "Up", CheckState.Down => "Down", CheckState.Degraded => "Missing answers", _ => "No result yet" })</dd></div>
+        }
+    </dl>
+
+    <div class="actions-row">
+        <AuthorizeView Roles="Nms.Admin,Nms.Operator">
+            <button @onclick="Run" disabled="@(running || !AgentsOnline || !Device.Checks.Any(c => c.Enabled))">@(running ? "Checks requested" : "Run checks now")</button>
+        </AuthorizeView>
+        <a class="button" href="devices/@Device.Id"><AuthorizeView Roles="Nms.Admin,Nms.Operator"><Authorized>Edit checks</Authorized><NotAuthorized>Full history</NotAuthorized></AuthorizeView></a>
+    </div>
+    @if (!AgentsOnline) { <p class="small muted" style="margin-top:12px">Checks can't run while the site's agent is offline.</p> }
+    @if (runError is not null) { <p class="error small" role="alert" style="margin-top:12px">Couldn't request the checks. @runError</p> }
+</aside>
+
+@code {
+    private const int MaxReadings = 12;
+    [Parameter, EditorRequired] public Device Device { get; set; } = null!;
+    [Parameter, EditorRequired] public Status Status { get; set; }
+    [Parameter, EditorRequired] public string Headline { get; set; } = "";
+    [Parameter] public bool AgentsOnline { get; set; }
+    /// <summary>Changes when the page has reloaded, so the panel reloads its history with it.</summary>
+    [Parameter] public int Version { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnRan { get; set; }
+
+    private ElementReference heading;
+    private (Guid, int) loaded;
+    private int hours = 24, request;
+    /// <summary>The device the chart data belongs to: while another one loads, its data must not appear under the new name.</summary>
+    private Guid? chartFor;
+    private StatusModel.KeyReading? key;
+    private List<LatencyPoint> latency = new();
+    private List<MetricPoint> metric = new();
+    private Dictionary<Guid, List<MetricThreshold>> limits = new();
+    private bool running;
+    private string? error, runError;
+
+    public ValueTask FocusAsync() => heading.FocusAsync(preventScroll: true);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (Device.Id, Version)) return;
+        if (loaded.Item1 != Device.Id) { runError = null; running = false; }
+        loaded = (Device.Id, Version);
+        await LoadAsync();
+    }
+
+    private async Task SetHours(int h) { hours = h; await LoadAsync(); }
+
+    private async Task LoadAsync()
+    {
+        var (mine, device) = (++request, Device);
+        chartFor ??= Guid.Empty;
+        try
+        {
+            var (to, from) = (DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(-hours));
+            var k = StatusModel.Key(device);
+            var check = StatusModel.LatencyCheck(device);
+            var m = k is null ? new() : await Api.GetMetricHistoryAsync(k.Check.Id, k.Metric.Key, k.Instance, from, to);
+            var l = k is not null || check is null ? new() : await Api.GetHistoryAsync(check.Id, from, to);
+            var t = new Dictionary<Guid, List<MetricThreshold>>();
+            foreach (var c in device.Checks.Where(c => c.Type == CheckType.Snmp)) t[c.Id] = await Api.GetThresholdsAsync(c.Id);
+            if (mine != request) return;         // another device or period was picked meanwhile
+            (key, metric, latency, limits, error) = (k, m, l, t, null);
+            chartFor = k is null && check is null ? null : device.Id;
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { if (mine == request) { error = ex.Message; chartFor = null; } }
+    }
+
+    private string ChartTitle => chartFor == Device.Id && key is not null ? key.Metric.Name : "Response time";
+    private bool Breached(Guid check, MetricSampleDto r) => limits.GetValueOrDefault(check)?.Any(t => t.Enabled && t.MetricKey == r.Key && (t.Instance is null || t.Instance == (r.Instance ?? "")) && SnmpTemplates.Breached(t.Op, r.Value, t.Value)) == true;
+    private double? LimitOf(StatusModel.KeyReading k) => limits.GetValueOrDefault(k.Check.Id)?.Where(t => t.Enabled && t.MetricKey == k.Metric.Key && (t.Instance is null || t.Instance == (k.Instance ?? "")) && t.Op is ThresholdOp.Above or ThresholdOp.Below)
+        .Select(t => (double?)t.Value).FirstOrDefault();
+
+    private async Task Run()
+    {
+        var device = Device.Id;
+        running = true; runError = null;
+        try
+        {
+            foreach (var c in Device.Checks.Where(c => c.Enabled)) await Api.RunCheckAsync(c.Id);
+            await Task.Delay(TimeSpan.FromSeconds(5));   // results that change nothing raise no event, so fetch them
+            await OnRan.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException) { if (Device.Id == device) runError = ex.Message; }
+        finally { if (Device.Id == device) running = false; }
+    }
+}

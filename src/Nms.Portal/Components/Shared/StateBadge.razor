@@ -1,15 +1,19 @@
-@* Small coloured pill for a CheckState or AgentStatus. *@
-<span class="badge @Css" title="@Title">@Text</span>
+@* Mark and word for a CheckState or AgentStatus. *@
+<span class="status" title="@Title"><StatusMark State="Mark" /><span>@Text</span></span>
 
 @code {
     [Parameter] public CheckState? State { get; set; }
     [Parameter] public AgentStatus? Agent { get; set; }
     [Parameter] public string? Title { get; set; }
 
-    private string Css => State switch
+    private TimelineState Mark => State switch
     {
-        CheckState.Up => "up", CheckState.Down => "down", CheckState.Degraded => "degraded", CheckState.Unknown => "unknown",
-        _ => Agent switch { AgentStatus.Online => "up", AgentStatus.Offline => "down", AgentStatus.Revoked => "down", _ => "unknown" }
+        CheckState.Up => TimelineState.Up, CheckState.Down => TimelineState.Down, CheckState.Degraded => TimelineState.OverLimit, CheckState.Unknown => TimelineState.NoData,
+        _ => Agent switch { AgentStatus.Online => TimelineState.Up, AgentStatus.Offline or AgentStatus.Revoked => TimelineState.Down, _ => TimelineState.NoData }
     };
-    private string Text => State?.ToString() ?? Agent?.ToString() ?? "?";
+    private string Text => State switch
+    {
+        CheckState.Degraded => "Missing answers", CheckState.Unknown => "Waiting for results", { } s => s.ToString(),
+        _ => Agent switch { AgentStatus.PendingEnrollment => "Not enrolled yet", { } a => a.ToString(), _ => "?" }
+    };
 }

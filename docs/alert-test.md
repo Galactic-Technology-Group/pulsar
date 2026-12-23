@@ -30,7 +30,7 @@ Run it once per environment before go-live and after any change to the worker or
 
 ## What to check if nothing arrives
 
-- Incidents page shows the incident: the probe side works, look at the worker.
+- Alerts page shows the incident: the probe side works, look at the worker.
 - Worker logs (`ContainerAppConsoleLogs_CL`, app `ca-nms-dev-worker`):
   `Email '...' queued to N recipients` means ACS accepted it, check spam and the ACS sender domain.
   `Send to <channel> failed` is a sender error, the exception follows.

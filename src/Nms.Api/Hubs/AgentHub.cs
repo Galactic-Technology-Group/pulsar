@@ -27,7 +27,7 @@ public sealed class AgentHub(NmsDbContext db, AgentRegistry registry, AgentConfi
         agent.LastSeenUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
         if (was != AgentStatus.Online)
-            await portal.Clients.Group(PortalHub.SiteGroup(agent.SiteId)).AgentStatusChanged(agent.SiteId, agentId, AgentStatus.Online, agent.LastSeenUtc.Value);
+            await portal.Clients.Groups(PortalHub.SiteGroup(agent.SiteId), PortalHub.AllGroup).AgentStatusChanged(agent.SiteId, agentId, AgentStatus.Online, agent.LastSeenUtc.Value);
         log.LogInformation("Agent {AgentId} connected", agentId);
         await base.OnConnectedAsync();
     }
@@ -52,7 +52,7 @@ public sealed class AgentHub(NmsDbContext db, AgentRegistry registry, AgentConfi
         if (agent.Status != AgentStatus.Online)
         {
             agent.Status = AgentStatus.Online;
-            await portal.Clients.Group(PortalHub.SiteGroup(agent.SiteId)).AgentStatusChanged(agent.SiteId, agentId, AgentStatus.Online, agent.LastSeenUtc.Value);
+            await portal.Clients.Groups(PortalHub.SiteGroup(agent.SiteId), PortalHub.AllGroup).AgentStatusChanged(agent.SiteId, agentId, AgentStatus.Online, agent.LastSeenUtc.Value);
         }
         UpsertInterfaces(db, agent, hb.Interfaces);
         ApplyRollback(agent, hb.LastRollback, log);

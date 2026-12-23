@@ -172,6 +172,9 @@ public static class ManagementEndpoints
         {
             var d = await db.Devices.FindAsync(id); if (d is null) return Results.NotFound();
             if (d.Kind == DeviceKind.Gateway) return Results.BadRequest(new { error = "The Gateway device is built in; clear its address or disable its check instead of deleting it." });
+            // Its checks go with it, and nothing would ever close their incidents.
+            var checks = await db.Checks.Where(c => c.DeviceId == id).Select(c => (Guid?)c.Id).ToListAsync();
+            await SnmpEndpoints.CloseQuietlyAsync(db, i => checks.Contains(i.CheckId));
             db.Devices.Remove(d); await db.SaveChangesAsync(); await cfg.NotifySiteChangedAsync(d.SiteId);
             return Results.NoContent();
         });

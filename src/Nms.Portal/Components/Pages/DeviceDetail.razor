@@ -6,9 +6,11 @@
 @if (device is null) { <p class="muted">Loading…</p> }
 else
 {
-    <PageTitle>@device.Name</PageTitle>
-    <h1>@device.Name <small class="muted">@device.Address @(device.VlanId is null ? "" : $"· VLAN {device.VlanId}")</small></h1>
-    <p><a href="sites/@device.SiteId">← back to site</a></p>
+    <PageTitle>@device.Name - Pulsar</PageTitle>
+    <header class="page-head"><div>
+        <div class="crumb"><a href="">All sites</a><span class="sep" aria-hidden="true">/</span><a href="@(device.Kind == DeviceKind.Host ? $"sites/{device.SiteId}?device={device.Id}" : $"sites/{device.SiteId}")">@(siteName ?? "Site")</a><span class="sep" aria-hidden="true">/</span><h1>@device.Name</h1></div>
+        <p><span class="mono">@device.Address</span>@(device.VlanId is null ? "" : $" · VLAN {device.VlanId}")</p>
+    </div></header>
 
     <section class="card">
         <h3>Checks</h3>
@@ -18,8 +20,8 @@ else
             @foreach (var c in device.Checks)
             {
                 <tr class="@(selected?.Id == c.Id ? "selected" : "")" @onclick="() => Select(c)">
-                    <td>@c.Type</td>
-                    <td>@(c.Type switch { CheckType.Icmp => "-", CheckType.GatewayPing => $"{device.Address} from Azure{(c.Port is null ? "" : $" tcp/{c.Port}")}", CheckType.Snmp => SnmpTemplates.Find(c.SnmpTemplate)?.Name ?? c.SnmpTemplate, _ => $"{c.Port}{c.HttpPath}" })</td>
+                    <td>@(c.Type switch { CheckType.Icmp => "Ping", CheckType.TcpPort => "TCP port", CheckType.Http => "Web", CheckType.GatewayPing => "Gateway", _ => "SNMP" })</td>
+                    <td>@(c.Type switch { CheckType.Icmp => "", CheckType.GatewayPing => $"{device.Address} from Azure{(c.Port is null ? "" : $" tcp/{c.Port}")}", CheckType.Snmp => SnmpTemplates.Find(c.SnmpTemplate)?.Name ?? c.SnmpTemplate, _ => $"{c.Port}{c.HttpPath}" })</td>
                     <td><StateBadge State="c.State" /></td>
                     <td>@(c.LastLatencyMs is null ? "-" : c.LastLatencyMs + " ms")</td>
                     <td>@c.IntervalSec s</td>
@@ -49,7 +51,7 @@ else
                 {
                     <select @bind="form.SnmpTemplate"><option value="">— template —</option>@foreach (var t in SnmpTemplates.All) { <option value="@t.Key" title="@t.Description">@t.Name</option> }</select>
                     <select @bind="form.SnmpCredentialId"><option value="">— credential —</option>@foreach (var c in creds) { <option value="@c.Id">@c.Name (@(c.Version == SnmpVersion.V2c ? "v2c" : "v3"))</option> }</select>
-                    @if (creds.Count == 0) { <span class="small muted">An admin adds SNMP credentials under Settings.</span> }
+                    @if (creds.Count == 0) { <span class="small muted">An admin adds SNMP credentials in the site's settings.</span> }
                 }
                 @if (form.Type != CheckType.Icmp) { <input type="number" placeholder="@(form.Type == CheckType.Snmp ? "161" : "port")" @bind="form.Port" style="width:6em" /> }
                 @if (form.Type == CheckType.Http)
@@ -61,7 +63,7 @@ else
                 <label>every <input type="number" @bind="form.IntervalSec" style="width:5em" /> s</label>
                 <label>timeout <input type="number" @bind="form.TimeoutMs" style="width:6em" /> ms</label>
                 <label>down after <input type="number" @bind="form.FailureThreshold" style="width:4em" /> @(form.Type == CheckType.Snmp ? "unanswered polls" : "failures")</label>
-                <button class="primary" @onclick="AddCheck">Add check</button>
+                <button @onclick="AddCheck">Add check</button>
             </div>
             @if (error is not null) { <p class="error">@error</p> }
         </AuthorizeView>
@@ -69,7 +71,7 @@ else
 
     @if (selected is { Type: CheckType.Snmp } && SnmpTemplates.Find(selected.SnmpTemplate) is { } tpl)
     {
-        var readings = Readings(selected);
+        var readings = StatusModel.Readings(selected);
         <section class="card">
             <h3>@tpl.Name readings <small class="muted">@(selected.LastResultUtc is null ? "" : "as of " + selected.LastResultUtc.Value.ToLocalTime().ToString("g"))</small></h3>
             @if (readings.Count == 0) { <p class="muted">No readings yet. The first poll after the agent picks up the check fills this in; traffic rates need two polls.</p> }
@@ -119,7 +121,7 @@ else
                         <button class="small @(metricHours == 168 ? "active" : "")" @onclick="() => SetMetricRange(168)">7 d</button>
                     </span>
                 </h4>
-                <MetricChart Points="metricPoints" Format="chartMetric.Format" Label="@chartMetric.Name"
+                <MetricChart Points="metricPoints" Ceiling="@(chartMetric.Unit == "%" ? 100 : null)" Format="chartMetric.Format" Label="@chartMetric.Name"
                              Limit="@thresholds.Where(t => t.Enabled && t.MetricKey == chartMetric.Key && (t.Instance is null || t.Instance == chartInstance) && t.Op is ThresholdOp.Above or ThresholdOp.Below).Select(t => (double?)t.Value).FirstOrDefault()" />
             }
 
@@ -147,7 +149,7 @@ else
                     <input type="number" step="any" @bind="th.Value" style="width:7em" />
                     @if (tpl.Metric(th.MetricKey ?? "")?.Values is { } names) { <span class="small muted">@string.Join(", ", names.Select(n => $"{n.Key} = {n.Value}"))</span> }
                     <input placeholder="alert text, e.g. Server room above 28 °C" @bind="th.Label" style="min-width:18em" />
-                    <button class="primary" @onclick="AddThreshold" disabled="@(string.IsNullOrEmpty(th.MetricKey) || string.IsNullOrWhiteSpace(th.Label))">Add limit</button>
+                    <button @onclick="AddThreshold" disabled="@(string.IsNullOrEmpty(th.MetricKey) || string.IsNullOrWhiteSpace(th.Label))">Add limit</button>
                 </div>
             </AuthorizeView>
         </section>
@@ -156,7 +158,7 @@ else
     @if (selected is not null)
     {
         <section class="card">
-            <h3>@selected.Type history
+            <h3>@StatusModel.CheckName(selected) history
                 <span class="range">
                     <button class="small @(hours == 1 ? "active" : "")" @onclick="() => SetRange(1)">1 h</button>
                     <button class="small @(hours == 24 ? "active" : "")" @onclick="() => SetRange(24)">24 h</button>
@@ -181,6 +183,7 @@ else
 @code {
     [Parameter] public Guid DeviceId { get; set; }
     private Device? device;
+    private string? siteName;
     private Check? selected;
     private List<LatencyPoint> history = new();
     private List<CheckResult> recent = new();
@@ -198,10 +201,11 @@ else
     protected override async Task OnInitializedAsync()
     {
         await Load();
+        if (device is not null) siteName = (await Api.GetSiteAsync(device.SiteId))?.Name;
         if (device?.Checks.FirstOrDefault() is { } first) await Select(first);
         // Viewers may not list credentials; they cannot add checks anyway.
         try { if (device is not null) creds = await Api.GetSnmpCredentialsAsync(device.SiteId); } catch (Exception) { creds = new(); }
-        await Live.EnsureConnectedAsync(device?.SiteId);
+        await Live.EnsureConnectedAsync();
         Live.Changed += OnChanged;
     }
 
@@ -231,12 +235,6 @@ else
         if (chartMetric is not null) await LoadMetric();
     }
 
-    private static List<MetricSampleDto> Readings(Check c)
-    {
-        if (string.IsNullOrEmpty(c.LastMetricsJson)) return new();
-        try { return System.Text.Json.JsonSerializer.Deserialize<List<MetricSampleDto>>(c.LastMetricsJson, NmsJson.Options) ?? new(); }
-        catch (System.Text.Json.JsonException) { return new(); }
-    }
     private bool Breached(string key, string instance, double value) =>
         thresholds.Any(t => t.Enabled && t.MetricKey == key && (t.Instance is null || t.Instance == instance) && SnmpTemplates.Breached(t.Op, value, t.Value));
     private async Task Chart(SnmpTemplateMetric m, string? instance) { chartMetric = m; chartInstance = instance; await LoadMetric(); }

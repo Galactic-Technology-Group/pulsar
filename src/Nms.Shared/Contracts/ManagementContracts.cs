@@ -31,5 +31,12 @@ public sealed record ReleaseImportRequest(string? Tag);
 /// <summary>Device and check counts exclude the built-in Gateway device, whose Azure-side probe is reported separately.</summary>
 public sealed record SiteSummary(Guid Id, string Name, int Devices, int Up, int Down, int Degraded, int Unknown, int AgentsOnline, int AgentsTotal, int OpenIncidents,
     CheckState? Gateway = null, int? GatewayLatencyMs = null, Guid? GatewayDeviceId = null, string? GatewayAddress = null);
+/// <summary>One stretch of a status strip. Spans are contiguous and cover the whole requested period.</summary>
+public sealed record TimelineSpan(DateTimeOffset From, DateTimeOffset To, TimelineState State);
+/// <summary>Status history of a site or a device (<c>Id</c>), derived from its incidents.</summary>
+public sealed record StatusTimelineView(Guid Id, IReadOnlyList<TimelineSpan> Spans);
+/// <summary>An incident with the names a person needs. Device fields are null for agent and gateway incidents, and once the device is deleted.</summary>
+public sealed record IncidentView(Guid Id, IncidentKind Kind, Guid SiteId, string SiteName, Guid? DeviceId, string? DeviceName, Guid? CheckId, CheckType? CheckType, int? Port,
+    string? Limit, string Summary, DateTimeOffset OpenedUtc, DateTimeOffset? ClosedUtc, string? AckBy, DateTimeOffset? AckUtc);
 public sealed record LatencyPoint(DateTimeOffset Bucket, long Samples, long OkSamples, double? AvgLatencyMs, int? MaxLatencyMs);
 

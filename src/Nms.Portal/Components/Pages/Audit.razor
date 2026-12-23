@@ -2,9 +2,9 @@
 @attribute [Authorize(Roles = "Nms.Admin,Nms.Operator")]
 @inject NmsApiClient Api
 
-<PageTitle>Audit log</PageTitle>
-<h1>Audit log</h1>
-<p class="small muted">Every change made through the portal or the management API: who, what, which object and the outcome. Kept indefinitely; request contents (for example channel secrets) are never stored.</p>
+<PageTitle>Audit log - Pulsar</PageTitle>
+<div class="page-head"><h1>Audit log</h1></div>
+<p class="muted">Every change made through the portal or the management API: who, what, which object and the outcome. Kept indefinitely; request contents (for example channel secrets) are never stored.</p>
 
 <div class="form-row">
     <label>Site
@@ -20,7 +20,7 @@
 else if (events.Count == 0) { <p class="muted">No changes recorded yet.</p> }
 else
 {
-    <AuditTable Events="events" SiteNames="siteNames" />
+    <div class="card"><AuditTable Events="events" SiteNames="siteNames" /></div>
 }
 
 @code {

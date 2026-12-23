@@ -16,7 +16,7 @@ The agent is a single static binary (`nms-agent`, .NET 8 self-contained) for `li
 | **install.sh, claim code** | Existing Linux host or Pi | `install.sh --api-url …` with no token. Shows an enrollment code. |
 | **install.sh, token** | Scripted / RMM rollouts | `install.sh --api-url … --token …` with a token from the portal. No human step. |
 
-An **enrollment code** (for example `KD7P-4QRS`) is shown on the box's console, in the login prompt and in the journal. In the portal open **Pending agents**, find the code with its hostname and interfaces, pick the site and approve. The box collects its credentials within 5 seconds. Codes expire after 15 minutes and are replaced automatically; only the box that requested a code can collect against it, so seeing a code on a screen gives nobody access.
+An **enrollment code** (for example `KD7P-4QRS`) is shown on the box's console, in the login prompt and in the journal. In the portal, the home page lists it under **Needs attention** (details at **Pending agents**, `/agents/pending`); find the code with its hostname and interfaces, pick the site and approve. The box collects its credentials within 5 seconds. Codes expire after 15 minutes and are replaced automatically; only the box that requested a code can collect against it, so seeing a code on a screen gives nobody access.
 
 ## Install with install.sh
 

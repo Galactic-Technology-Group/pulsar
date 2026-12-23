@@ -1,0 +1,6 @@
+@* Says so when a page can no longer refresh: old "all up" data must not pass for current. *@
+@if (Since is { } t)
+{
+    <p class="notice" role="status"><StatusMark State="TimelineState.NoData" /> Pulsar isn't responding. This page shows data from @StatusModel.Ago(t) and keeps retrying.</p>
+}
+@code { [Parameter] public DateTimeOffset? Since { get; set; } }

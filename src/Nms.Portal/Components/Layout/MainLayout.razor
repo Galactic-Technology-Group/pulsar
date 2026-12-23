@@ -1,29 +1,80 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
+@inject NmsApiClient Api
+@inject LiveUpdates Live
+@inject NavigationManager Nav
+@implements IDisposable
 
 <div class="shell">
-    <nav class="sidebar">
-        <div class="brand"><span class="dot up"></span> NMS</div>
-        <NavLink href="" Match="NavLinkMatch.All">Dashboard</NavLink>
-        <NavLink href="sites">Sites</NavLink>
-        <NavLink href="incidents">Incidents</NavLink>
-        <NavLink href="agents/pending">Pending agents</NavLink>
-        <AuthorizeView Roles="Nms.Admin,Nms.Operator">
-            <NavLink href="audit">Audit</NavLink>
-        </AuthorizeView>
+    <nav class="rail" aria-label="Main">
+        <div class="brand">Pulsar</div>
+        <a href="" class="@Active("sites")" aria-current="@Current("sites")">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 19V6l7-3 7 3v13M2 19h18M9 19v-4h4v4M8 9h1M13 9h1M8 12h1M13 12h1" stroke-linecap="round" /></svg>Sites</a>
+        <a href="incidents" class="@Active("alerts")" aria-current="@Current("alerts")">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M5 16V10a6 6 0 0 1 12 0v6l2 1H3zM9 20h4" /></svg>Alerts
+            @if (open > 0) { <span class="count"><span aria-hidden="true">@(open > 99 ? "99+" : open)</span><span class="sr">@open open</span></span> }</a>
         <AuthorizeView Roles="Nms.Admin">
-            <NavLink href="settings">App settings</NavLink>
+            <Authorized><a href="settings" class="@Active("settings")" aria-current="@Current("settings")">
+                <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h9M16 6h3M3 11h3M10 11h9M3 16h8M15 16h4" /><circle cx="14" cy="6" r="2" /><circle cx="8" cy="11" r="2" /><circle cx="13" cy="16" r="2" /></svg>Settings</a></Authorized>
+            <NotAuthorized>
+                @* Administrators reach the audit log from Settings. *@
+                <AuthorizeView Roles="Nms.Operator" Context="op"><a href="audit" class="@Active("settings")" aria-current="@Current("settings")">
+                    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M5 3h12v16H5zM8 8h6M8 11h6M8 14h4" /></svg>Audit</a></AuthorizeView>
+            </NotAuthorized>
         </AuthorizeView>
-        <div class="spacer"></div>
-        <AuthorizeView>
-            <div class="user">@context.User.Identity?.Name</div>
-        </AuthorizeView>
+        <AuthorizeView><div class="user">@context.User.Identity?.Name</div></AuthorizeView>
     </nav>
     <main class="content">
-        <ErrorBoundary>
+        <ErrorBoundary @ref="boundary">
             <ChildContent>@Body</ChildContent>
             <ErrorContent Context="ex">
-                <div class="card error"><h2>Something went wrong</h2><pre>@ex.Message</pre></div>
+                <div class="card error" role="alert"><h2>Something went wrong</h2><pre>@ex.Message</pre></div>
             </ErrorContent>
         </ErrorBoundary>
     </main>
 </div>
+
+@code {
+    private ErrorBoundary? boundary;
+    private int open;
+    private Timer? timer;
+    private bool disposed;
+
+    protected override void OnInitialized() => Nav.LocationChanged += OnLocation;
+
+    // After the first render, so that a slow or failing count never holds up the page itself.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await CountAsync();
+        if (disposed) return;
+        Live.Changed += CountAsync;
+        timer = new Timer(_ => _ = CountAsync(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private async Task CountAsync()
+    {
+        try
+        {
+            await InvokeAsync(async () =>
+            {
+                var n = (await Api.GetIncidentDetailsAsync()).Count;
+                if (n != open && !disposed) { open = n; StateHasChanged(); }
+            });
+        }
+        catch (Exception) { /* the page reports a failing API; the menu keeps its last count */ }
+    }
+
+    // Leaving a page that failed must not leave its error on the next one.
+    private void OnLocation(object? sender, LocationChangedEventArgs e) => InvokeAsync(() => { boundary?.Recover(); StateHasChanged(); });
+
+    private string Section => Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Split('/') switch
+    {
+        ["incidents" or "alerts", ..] => "alerts",
+        ["settings" or "audit", ..] => "settings",
+        _ => "sites",
+    };
+    private string Active(string section) => Section == section ? "active" : "";
+    private string? Current(string section) => Section == section ? "page" : null;
+
+    public void Dispose() { disposed = true; Nav.LocationChanged -= OnLocation; Live.Changed -= CountAsync; timer?.Dispose(); }
+}

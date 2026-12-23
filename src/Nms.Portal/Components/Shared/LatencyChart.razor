@@ -1,35 +1,53 @@
-@* Inline SVG latency/availability chart from 5-minute buckets. No JS dependency. *@
+@* Response time from 5-minute buckets. Text sits outside the SVG so it keeps its size at any width; a gap in the data is a gap in the line. *@
 @if (Points.Count == 0)
 {
-    <div class="muted">No data for this period.</div>
+    <p class="muted">No data for this period.</p>
 }
 else
 {
-    <svg viewBox="0 0 @W @H" class="chart" preserveAspectRatio="none" role="img" aria-label="Latency over time">
-        <line x1="@Pad" y1="@(H - Pad)" x2="@(W - Pad)" y2="@(H - Pad)" class="axis" />
-        <line x1="@Pad" y1="@Pad" x2="@Pad" y2="@(H - Pad)" class="axis" />
-        @foreach (var (p, i) in Points.Select((p, i) => (p, i)))
+    <div class="chart-top"><span>@Max ms</span></div>
+    <svg viewBox="0 0 @W @H" class="chart" preserveAspectRatio="none" role="img" aria-label="@Summary">
+        <line x1="0" y1="@(H - 1)" x2="@W" y2="@(H - 1)" class="axis" />
+        <line x1="0" y1="1" x2="@W" y2="1" class="axis" />
+        @foreach (var p in Points.Where(p => p.Samples > 0 && p.OkSamples < p.Samples))
         {
-            var x = X(i);
-            var avail = p.Samples == 0 ? 1.0 : (double)p.OkSamples / p.Samples;
-            if (avail < 1.0)
-            {
-                <rect x="@(x - BarW / 2)" y="@Pad" width="@BarW" height="@(H - 2 * Pad)" class="@(avail == 0 ? "down-band" : "degraded-band")" />
-            }
+            <rect x="@F(X(p.Bucket))" y="0" width="@F(BarW)" height="@H" class="@(p.OkSamples == 0 ? "down-band" : "degraded-band")" />
         }
-        <polyline points="@Line" class="line" />
-        <text x="@Pad" y="@(Pad - 4)" class="label">@Max ms</text>
-        <text x="@Pad" y="@(H - 2)" class="label">@Points[0].Bucket.ToLocalTime().ToString("HH:mm")</text>
-        <text x="@(W - Pad)" y="@(H - 2)" class="label" text-anchor="end">@Points[^1].Bucket.ToLocalTime().ToString("HH:mm")</text>
+        @foreach (var line in Lines)
+        {
+            <polyline points="@line" class="line" />
+        }
     </svg>
+    <div class="chart-bottom"><span>@StatusModel.Span(DateTimeOffset.UtcNow - Points[0].Bucket) ago</span><span>@(DateTimeOffset.UtcNow - Points[^1].Bucket < TimeSpan.FromMinutes(11) ? "Now" : StatusModel.Ago(Points[^1].Bucket))</span></div>
 }
 
 @code {
     [Parameter] public List<LatencyPoint> Points { get; set; } = new();
-    const int W = 800, H = 180, Pad = 24;
-    double BarW => Points.Count <= 1 ? 4 : Math.Max(1.0, (W - 2.0 * Pad) / Points.Count);
-    int Max => Math.Max(1, (int)Math.Ceiling(Points.Max(p => p.MaxLatencyMs ?? p.AvgLatencyMs ?? 0) / 10.0) * 10);
-    double X(int i) => Points.Count <= 1 ? W / 2.0 : Pad + i * (W - 2.0 * Pad) / (Points.Count - 1);
-    double Y(double? ms) => ms is null ? H - Pad : (H - Pad) - (ms.Value / Max) * (H - 2 * Pad);
-    string Line => string.Join(" ", Points.Select((p, i) => $"{X(i):F1},{Y(p.AvgLatencyMs):F1}"));
+    const int W = 800, H = 160;
+    static readonly TimeSpan Bucket = TimeSpan.FromMinutes(5);
+    static string F(double v) => v.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+    TimeSpan Range => Points[^1].Bucket - Points[0].Bucket + Bucket;
+    double BarW => Math.Max(2, Bucket / Range * W);
+    int Max => Math.Max(10, (int)Math.Ceiling(Points.Max(p => p.AvgLatencyMs ?? 0) / 10.0) * 10);
+    double X(DateTimeOffset t) => (t - Points[0].Bucket) / Range * W;
+    double Y(double ms) => H - 1 - ms / Max * (H - 2);
+    string Summary => $"Response time, average {F(Points.Average(p => p.AvgLatencyMs) ?? 0)} ms, {(Points.Any(p => p.OkSamples < p.Samples) ? "with missed answers" : "no missed answers")}";
+
+    IEnumerable<string> Lines
+    {
+        get
+        {
+            var run = new List<string>();
+            DateTimeOffset? last = null;
+            foreach (var p in Points)
+            {
+                if (run.Count > 0 && (p.AvgLatencyMs is null || p.Bucket - last > Bucket * 2)) { yield return Close(run); run.Clear(); }
+                if (p.AvgLatencyMs is { } ms) { run.Add($"{F(X(p.Bucket) + BarW / 2)},{F(Y(ms))}"); last = p.Bucket; }
+            }
+            if (run.Count > 0) yield return Close(run);
+        }
+    }
+    // A lone point has no length; draw it as a short dash.
+    string Close(List<string> run) => run.Count > 1 ? string.Join(" ", run)
+        : $"{run[0]} {F(double.Parse(run[0].Split(',')[0], System.Globalization.CultureInfo.InvariantCulture) + 3)},{run[0].Split(',')[1]}";
 }
