@@ -233,7 +233,7 @@ else
 
     private void SetDevices(List<Device> list)
     {
-        status = list.ToDictionary(d => d.Id, d => StatusModel.OfDevice(d, AgentsOnline, incidents));
+        status = list.ToDictionary(d => d.Id, d => StatusModel.OfDevice(d, AgentsOnline, incidents, DateTimeOffset.UtcNow));
         devices = list;
         hosts = list.Where(d => d.Kind == DeviceKind.Host).ToList();
         gateway = list.FirstOrDefault(d => d.Kind == DeviceKind.Gateway);
@@ -259,6 +259,7 @@ else
     private string GatewayText => GatewayCheck switch
     {
         null or { Enabled: false } => "Not checked",
+        { } c when StatusModel.IsStale(c, DateTimeOffset.UtcNow) => "No recent results",
         { State: CheckState.Up } c => c.LastLatencyMs is { } ms ? $"Reachable, {ms} ms" : "Reachable",
         { State: CheckState.Down } c => c.StateChangedUtc is { } t ? $"No answer for {StatusModel.Span(DateTimeOffset.UtcNow - t)}" : "No answer",
         { State: CheckState.Degraded } => "Missing answers",

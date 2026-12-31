@@ -35,7 +35,7 @@ public class StatusQueryTranslationTests
         await StatusEndpoints.DeviceTimelinesAsync(db, Guid.NewGuid(), DateTimeOffset.UtcNow, 24, default);
         await StatusEndpoints.DetailsAsync(db, true, null, 200, default);
         await StatusEndpoints.DetailsAsync(db, false, Guid.NewGuid(), 200, default);
-        Assert.Equal(7, sql.Count);
+        Assert.Equal(8, sql.Count);
         Assert.Contains("LEFT JOIN", sql[^1]);
     }
 }

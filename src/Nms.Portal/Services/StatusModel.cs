@@ -28,6 +28,7 @@ public static class StatusModel
         if (s.AgentsTotal == 0) return new(TimelineState.NoData, "No agent yet", true);
         if (s.AgentsOnline == 0) return new(TimelineState.NoData, "Agent offline");
         if (s.Down > 0) return new(TimelineState.Down, Count(s.Down, "check") + " down");
+        if (s.Stale > 0) return new(TimelineState.NoData, "No recent results" + (s.Stale == s.Up + s.Degraded + s.Unknown ? "" : $" from {Count(s.Stale, "check")}"));
         var over = openAtSite.Count(i => i.Kind == IncidentKind.Threshold);
         if (over > 0) return new(TimelineState.OverLimit, Count(over, "reading") + " over limit");
         if (s.Degraded > 0) return new(TimelineState.OverLimit, Count(s.Degraded, "check") + " missing answers");
@@ -36,19 +37,25 @@ public static class StatusModel
     }
 
     /// <param name="agentsOnline">Whether any agent at the site can reach devices now. Ignored for the gateway, which Azure probes.</param>
-    public static Status OfDevice(Device d, bool agentsOnline, IEnumerable<IncidentView> openAtSite)
+    public static Status OfDevice(Device d, bool agentsOnline, IEnumerable<IncidentView> openAtSite, DateTimeOffset now)
     {
         if (d.Kind == DeviceKind.Host && !agentsOnline) return new(TimelineState.NoData, "No data");
         var checks = d.Checks.Where(c => c.Enabled).ToList();
         if (checks.Count == 0) return new(TimelineState.NoData, "Not checked");
-        var down = checks.Where(c => c.State == CheckState.Down).ToList();
+        var down = checks.Where(c => Current(c, now) == CheckState.Down).ToList();
         if (down.Count > 0) return new(TimelineState.Down, down.Count == checks.Count ? "Down" : CheckName(down[0]) + " down");
+        if (checks.Any(c => IsStale(c, now))) return new(TimelineState.NoData, "No recent results");
         var limit = openAtSite.Where(i => i.Kind == IncidentKind.Threshold && i.DeviceId == d.Id).OrderByDescending(i => i.OpenedUtc).FirstOrDefault();
         if (limit is not null) return new(TimelineState.OverLimit, limit.Limit ?? "Over limit");
         if (checks.Any(c => c.State == CheckState.Degraded)) return new(TimelineState.OverLimit, "Missing answers");
         if (checks.All(c => c.State == CheckState.Unknown)) return new(TimelineState.NoData, "Waiting for results");
         return new(TimelineState.Up, "Up");
     }
+
+    public static bool IsStale(Check c, DateTimeOffset now) => ResultTime.IsStale(c.LastResultUtc, c.IntervalSec, now);
+
+    /// <summary>The check's state, or Unknown once its results stopped arriving: an old answer must not read as a current one.</summary>
+    public static CheckState Current(Check c, DateTimeOffset now) => IsStale(c, now) ? CheckState.Unknown : c.State;
 
     /// <summary>"Down for 17 min": how long the current state has lasted, when that is known.</summary>
     public static string Headline(Device d, Status status, IEnumerable<IncidentView> openAtSite, DateTimeOffset now)

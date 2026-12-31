@@ -65,6 +65,21 @@ public class ResultIngestTests
     }
 
     [Fact]
+    public async Task A_resent_batch_matches_rows_the_database_stored_at_microsecond_precision()
+    {
+        var (db, siteId, agentId, check) = await Seed();
+        // What PostgreSQL holds after the first upload, and the same result as the agent still has it queued.
+        var stored = new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero).AddTicks(1234560);
+        db.CheckResults.Add(new CheckResult { CheckId = check.Id, AgentId = agentId, Time = stored, Ok = true });
+        await db.SaveChangesAsync();
+
+        var ack = await Svc(db).IngestAsync(agentId, siteId, [R(check.Id, stored.AddTicks(7), true), R(check.Id, stored.AddMinutes(1).AddTicks(7), true)], default);
+
+        Assert.Equal((1, 1), (ack.Accepted, ack.Duplicates));
+        Assert.All(await db.CheckResults.ToListAsync(), r => Assert.Equal(0, r.Time.Ticks % TimeSpan.TicksPerMicrosecond));
+    }
+
+    [Fact]
     public async Task Old_replayed_results_do_not_flap_state()
     {
         var (db, siteId, agentId, check) = await Seed();

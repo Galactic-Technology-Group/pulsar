@@ -79,8 +79,9 @@ public sealed class AgentHub(NmsDbContext db, AgentRegistry registry, AgentConfi
             agent.RollbackFromVersion = null; agent.RollbackReason = null; agent.RollbackUtc = null;
             return;
         }
-        if (agent.RollbackUtc == rb.AtUtc && agent.RollbackFromVersion == rb.FailedVersion) return;
-        agent.RollbackFromVersion = rb.FailedVersion; agent.RollbackReason = rb.Reason; agent.RollbackUtc = rb.AtUtc;
+        var at = ResultTime.Stored(rb.AtUtc);
+        if (agent.RollbackUtc == at && agent.RollbackFromVersion == rb.FailedVersion) return;
+        agent.RollbackFromVersion = rb.FailedVersion; agent.RollbackReason = rb.Reason; agent.RollbackUtc = at;
         log.LogWarning("Agent {Agent} ({Name}) rolled back from {Failed} to {Restored}: {Reason}", agent.Id, agent.Name, rb.FailedVersion, rb.RestoredVersion, rb.Reason);
     }
 
@@ -96,6 +97,7 @@ public sealed class AgentHub(NmsDbContext db, AgentRegistry registry, AgentConfi
     /// New interfaces are added through the context, not the navigation collection: with a pre-set Guid key,
     /// DetectChanges would track them as Modified and the UPDATE would hit zero rows (DbUpdateConcurrencyException).
     /// </summary>
+    /// <summary>Makes the stored interfaces match the report: one row per address, since an interface can have several.</summary>
     internal static void UpsertInterfaces(NmsDbContext db, Agent agent, IReadOnlyList<InterfaceInfo> reported)
     {
         var now = DateTimeOffset.UtcNow;
@@ -106,5 +108,8 @@ public sealed class AgentHub(NmsDbContext db, AgentRegistry registry, AgentConfi
                 db.AgentInterfaces.Add(new AgentInterface { Id = Guid.NewGuid(), AgentId = agent.Id, Name = i.Name, VlanId = i.VlanId, Address = i.Address, PrefixLength = i.PrefixLength, LastReportedUtc = now });
             else { existing.VlanId = i.VlanId; existing.PrefixLength = i.PrefixLength; existing.LastReportedUtc = now; }
         }
+        if (reported.Count == 0) return;    // nothing up at this moment; keep what is known
+        var gone = agent.Interfaces.Where(x => !reported.Any(i => i.Name == x.Name && i.Address == x.Address)).ToList();
+        db.AgentInterfaces.RemoveRange(gone);
     }
 }

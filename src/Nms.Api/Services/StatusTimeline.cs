@@ -31,6 +31,17 @@ public static class StatusTimeline
     public static Period ToPeriod(Incident i) => new(i.OpenedUtc, i.ClosedUtc, StateOf(i.Kind));
 
     /// <summary>
+    /// The time since results stopped arriving, when every check that ever reported has gone quiet. No incident marks
+    /// this, because incidents are opened by results.
+    /// </summary>
+    public static IEnumerable<Period> Silence(IEnumerable<(DateTimeOffset? LastResultUtc, int IntervalSec)> checks, DateTimeOffset now)
+    {
+        var reported = checks.Where(c => c.LastResultUtc is not null).ToList();
+        return reported.Count > 0 && reported.All(c => ResultTime.IsStale(c.LastResultUtc, c.IntervalSec, now))
+            ? [new Period(reported.Max(c => c.LastResultUtc!.Value), null, TimelineState.NoData)] : [];
+    }
+
+    /// <summary>
     /// Contiguous spans covering <paramref name="from"/>..<paramref name="to"/>. Where periods overlap the highest
     /// <paramref name="rank"/> wins; where there are none the state is Up. Before <paramref name="monitoredSince"/>
     /// (null: never monitored) it is NoData.

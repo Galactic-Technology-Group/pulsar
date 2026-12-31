@@ -31,4 +31,28 @@ public class AgentInterfaceUpsertTests
         Assert.Equal(["eth0", "eth0.20"], all.Select(i => i.Name));
         Assert.Equal(10, all[0].VlanId);
     }
+
+    [Fact]
+    public async Task An_interface_can_have_two_addresses_and_change_one()
+    {
+        await using var db = Db(Guid.NewGuid().ToString());
+        var site = new Site { Id = Guid.NewGuid(), Name = "HQ" };
+        var agent = new Agent { Id = Guid.NewGuid(), SiteId = site.Id, Name = "a1" };
+        db.AddRange(site, agent);
+        await db.SaveChangesAsync();
+        async Task<List<string>> Report(params string[] addresses)
+        {
+            AgentHub.UpsertInterfaces(db, agent, addresses.Select(a => new InterfaceInfo("eth0", null, a, 24)).ToList());
+            await db.SaveChangesAsync();
+            return await db.AgentInterfaces.Select(i => i.Address).OrderBy(a => a).ToListAsync();
+        }
+
+        Assert.Equal(["10.0.0.5", "10.0.0.6"], await Report("10.0.0.5", "10.0.0.6"));
+        Assert.Equal(["10.0.0.5", "10.0.0.9"], await Report("10.0.0.5", "10.0.0.9"));
+        Assert.Equal(["10.0.0.5", "10.0.0.9"], await Report());
+
+        // The in-memory database ignores unique indexes, so check the one that rejected every heartbeat.
+        var unique = db.Model.FindEntityType(typeof(AgentInterface))!.GetIndexes().Single(i => i.IsUnique);
+        Assert.Equal(["AgentId", "Name", "Address"], unique.Properties.Select(p => p.Name));
+    }
 }

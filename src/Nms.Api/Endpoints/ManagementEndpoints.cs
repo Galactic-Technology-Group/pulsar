@@ -25,9 +25,10 @@ public static class ManagementEndpoints
         api.MapGet("/dashboard/sites", async (NmsDbContext db, CancellationToken ct) =>
         {
             var sites = await db.Sites.AsNoTracking().OrderBy(s => s.Name).ToListAsync(ct);
-            var checkAgg = await db.Checks.AsNoTracking().Where(c => c.Enabled && c.Device.Kind == DeviceKind.Host)
-                .GroupBy(c => new { c.Device.SiteId, c.State })
-                .Select(g => new { g.Key.SiteId, g.Key.State, Count = g.Count() }).ToListAsync(ct);
+            var now = DateTimeOffset.UtcNow;
+            var checks = (await db.Checks.AsNoTracking().Where(c => c.Enabled && c.Device.Kind == DeviceKind.Host)
+                .Select(c => new { c.Device.SiteId, c.State, c.LastResultUtc, c.IntervalSec }).ToListAsync(ct))
+                .Select(c => (c.SiteId, c.State, Stale: ResultTime.IsStale(c.LastResultUtc, c.IntervalSec, now))).ToLookup(c => c.SiteId);
             var deviceCount = await db.Devices.AsNoTracking().Where(d => d.Kind == DeviceKind.Host).GroupBy(d => d.SiteId).Select(g => new { SiteId = g.Key, Count = g.Count() }).ToListAsync(ct);
             var gateway = await db.Checks.AsNoTracking().Where(c => c.Type == CheckType.GatewayPing && c.Enabled && c.Device.Kind == DeviceKind.Gateway)
                 .Select(c => new { c.Device.SiteId, c.DeviceId, c.State, c.LastLatencyMs, c.Device.Address }).ToListAsync(ct);
@@ -35,14 +36,15 @@ public static class ManagementEndpoints
                 .Select(g => new { SiteId = g.Key, Total = g.Count(), Online = g.Count(a => a.Status == AgentStatus.Online) }).ToListAsync(ct);
             var incidents = await db.Incidents.AsNoTracking().Where(i => i.ClosedUtc == null).GroupBy(i => i.SiteId).Select(g => new { SiteId = g.Key, Count = g.Count() }).ToListAsync(ct);
 
-            int C(Guid s, CheckState st) => checkAgg.FirstOrDefault(x => x.SiteId == s && x.State == st)?.Count ?? 0;
+            int C(Guid s, CheckState st) => checks[s].Count(c => (c.Stale ? CheckState.Unknown : c.State) == st);
             return sites.Select(s => new SiteSummary(s.Id, s.Name,
                 deviceCount.FirstOrDefault(x => x.SiteId == s.Id)?.Count ?? 0,
                 C(s.Id, CheckState.Up), C(s.Id, CheckState.Down), C(s.Id, CheckState.Degraded), C(s.Id, CheckState.Unknown),
                 agents.FirstOrDefault(x => x.SiteId == s.Id)?.Online ?? 0, agents.FirstOrDefault(x => x.SiteId == s.Id)?.Total ?? 0,
                 incidents.FirstOrDefault(x => x.SiteId == s.Id)?.Count ?? 0,
                 gateway.FirstOrDefault(x => x.SiteId == s.Id)?.State, gateway.FirstOrDefault(x => x.SiteId == s.Id)?.LastLatencyMs,
-                gateway.FirstOrDefault(x => x.SiteId == s.Id)?.DeviceId, gateway.FirstOrDefault(x => x.SiteId == s.Id)?.Address));
+                gateway.FirstOrDefault(x => x.SiteId == s.Id)?.DeviceId, gateway.FirstOrDefault(x => x.SiteId == s.Id)?.Address,
+                checks[s.Id].Count(c => c.Stale)));
         });
 
         // ---- Sites -----------------------------------------------------------------------------
