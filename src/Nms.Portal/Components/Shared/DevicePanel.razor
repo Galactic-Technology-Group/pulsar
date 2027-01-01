@@ -57,7 +57,7 @@
         @foreach (var c in Device.Checks)
         {
             <div><dt>@StatusModel.CheckName(c)<br /><span class="small muted">@(c.Enabled ? $"every {StatusModel.Span(TimeSpan.FromSeconds(c.IntervalSec))}, last {StatusModel.Ago(c.LastResultUtc)}" : "disabled")</span></dt>
-                <dd>@(!c.Enabled ? "Off" : c.State switch { CheckState.Up => c.LastLatencyMs is { } ms ? $"{ms} ms" : "Up", CheckState.Down => "Down", CheckState.Degraded => "Missing answers", _ => "No result yet" })</dd></div>
+                <dd>@(!c.Enabled ? "Off" : StatusModel.IsStale(c, DateTimeOffset.UtcNow) ? "No recent result" : c.State switch { CheckState.Up => c.LastLatencyMs is { } ms ? $"{ms} ms" : "Up", CheckState.Down => "Down", CheckState.Degraded => "Missing answers", _ => "No result yet" })</dd></div>
         }
     </dl>
 

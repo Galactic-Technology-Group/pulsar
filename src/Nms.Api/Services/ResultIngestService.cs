@@ -21,6 +21,9 @@ public sealed class ResultIngestService(NmsDbContext db, IHubContext<PortalHub, 
     public async Task<ResultsAck> IngestAsync(Guid agentId, Guid siteId, IReadOnlyList<CheckResultDto> results, CancellationToken ct)
     {
         if (results.Count == 0) return new ResultsAck(0, 0);
+        // A batch is resent when its acknowledgement was lost. Without this the resent rows look new, hit the primary
+        // key, and the agent repeats the same batch forever.
+        results = results.Select(r => r with { Time = ResultTime.Stored(r.Time) }).ToList();
 
         var checkIds = results.Select(r => r.CheckId).Distinct().ToList();
         var checks = await db.Checks.Include(c => c.Device).ThenInclude(d => d.Site)

@@ -215,7 +215,7 @@ namespace Nms.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("AgentId", "Name")
+                    b.HasIndex("AgentId", "Name", "Address")
                         .IsUnique();
 
                     b.ToTable("agent_interfaces", "nms");

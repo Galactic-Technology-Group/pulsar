@@ -38,7 +38,7 @@ public class NmsDbContext(DbContextOptions<NmsDbContext> options) : DbContext(op
 
         b.Entity<AgentInterface>(e =>
         {
-            e.HasIndex(x => new { x.AgentId, x.Name }).IsUnique();
+            e.HasIndex(x => new { x.AgentId, x.Name, x.Address }).IsUnique();   // an interface can have several addresses
             e.HasOne(x => x.Agent).WithMany(a => a.Interfaces).HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Cascade);
         });
 

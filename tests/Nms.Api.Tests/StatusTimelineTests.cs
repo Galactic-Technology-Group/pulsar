@@ -83,6 +83,18 @@ public class StatusTimelineTests
     }
 
     [Fact]
+    public async Task Results_that_stopped_arriving_turn_the_strip_to_no_data()
+    {
+        var (db, site, host, gateway) = await SeedAsync();
+        host.Checks.First().LastResultUtc = Now.AddHours(-3);
+        await db.SaveChangesAsync();
+        var t = await StatusEndpoints.DeviceTimelinesAsync(db, site.Id, Now, 24, default);
+        Assert.Equal("Up:21 NoData:3", Text(t.Single(x => x.Id == host.Id).Spans));
+        Assert.Equal("Up:24", Text(t.Single(x => x.Id == gateway.Id).Spans));
+        Assert.Equal("Up:21 NoData:3", Text((await StatusEndpoints.SiteTimelinesAsync(db, Now, 24, default)).Single().Spans));
+    }
+
+    [Fact]
     public async Task Details_name_the_device_and_leave_out_incidents_nothing_can_close()
     {
         var (db, site, host, _) = await SeedAsync();

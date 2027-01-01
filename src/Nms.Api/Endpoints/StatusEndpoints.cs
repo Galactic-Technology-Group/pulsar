@@ -30,24 +30,26 @@ public static class StatusEndpoints
         var sites = await db.Sites.AsNoTracking().OrderBy(s => s.Name).Select(s => new { s.Id, s.CreatedUtc }).ToListAsync(ct);
         // Gateway probes count: they run from Azure and say something about the site before its agent exists.
         var reported = (await db.Checks.AsNoTracking().Where(c => c.LastResultUtc != null).Select(c => c.Device.SiteId).Distinct().ToListAsync(ct)).ToHashSet();
+        var fresh = (await db.Checks.AsNoTracking().Where(c => c.Enabled && c.Device.Kind == DeviceKind.Host)
+            .Select(c => new { c.Device.SiteId, c.LastResultUtc, c.IntervalSec }).ToListAsync(ct)).ToLookup(c => c.SiteId, c => (c.LastResultUtc, c.IntervalSec));
         var incidents = (await Overlapping(db, from).ToListAsync(ct)).ToLookup(i => i.SiteId);
         return sites.Select(s => new StatusTimelineView(s.Id, StatusTimeline.Build(from, now, reported.Contains(s.Id) ? s.CreatedUtc : null,
-            incidents[s.Id].Select(StatusTimeline.ToPeriod), StatusTimeline.SiteRank))).ToList();
+            incidents[s.Id].Select(StatusTimeline.ToPeriod).Concat(StatusTimeline.Silence(fresh[s.Id], now)), StatusTimeline.SiteRank))).ToList();
     }
 
     internal static async Task<List<StatusTimelineView>> DeviceTimelinesAsync(NmsDbContext db, Guid siteId, DateTimeOffset now, int hours, CancellationToken ct)
     {
         var from = now.AddHours(-Math.Clamp(hours, 1, StatusTimeline.MaxHours));
         var devices = await db.Devices.AsNoTracking().Where(d => d.SiteId == siteId).OrderBy(d => d.Name)
-            .Select(d => new { d.Id, d.Kind, d.CreatedUtc, Checks = d.Checks.Select(c => new { c.Id, Reported = c.LastResultUtc != null }).ToList() }).ToListAsync(ct);
+            .Select(d => new { d.Id, d.Kind, d.CreatedUtc, Checks = d.Checks.Select(c => new { c.Id, c.Enabled, c.LastResultUtc, c.IntervalSec }).ToList() }).ToListAsync(ct);
         var incidents = await Overlapping(db, from).Where(i => i.SiteId == siteId).ToListAsync(ct);
         return devices.Select(d =>
         {
             var checks = d.Checks.Select(c => c.Id).ToHashSet();
             // The gateway is probed from Azure, so an offline agent does not blind it.
             var mine = incidents.Where(i => i.CheckId is { } c && checks.Contains(c) || i.Kind == IncidentKind.AgentOffline && d.Kind == DeviceKind.Host);
-            return new StatusTimelineView(d.Id, StatusTimeline.Build(from, now, d.Checks.Any(c => c.Reported) ? d.CreatedUtc : null,
-                mine.Select(StatusTimeline.ToPeriod), StatusTimeline.DeviceRank));
+            return new StatusTimelineView(d.Id, StatusTimeline.Build(from, now, d.Checks.Any(c => c.LastResultUtc != null) ? d.CreatedUtc : null,
+                mine.Select(StatusTimeline.ToPeriod).Concat(StatusTimeline.Silence(d.Checks.Where(c => c.Enabled).Select(c => (c.LastResultUtc, c.IntervalSec)), now)), StatusTimeline.DeviceRank));
         }).ToList();
     }
 
